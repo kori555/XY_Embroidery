@@ -1,0 +1,10 @@
+pyserial>=3.5
+fastapi>=0.111
+uvicorn[standard]>=0.30
+pyembroidery>=1.5.1
+svgpathtools>=1.6.1
+python-multipart>=0.0.9
+pillow>=10.0
+numpy>=1.24
+scikit-image>=0.22
+scipy>=1.10

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" font-family="Helvetica, Arial, sans-serif">
+  <rect width="1000" height="400" fill="#fff"/>
+  <text x="30" y="40" font-size="22" font-weight="bold" fill="#111">Hall-Sensor KY-003 anschließen (Endsensoren und Nadelsensor)</text>
+  <!-- Modul -->
+  <rect x="40" y="80" width="200" height="150" rx="10" fill="#1f2937"/>
+  <text x="140" y="108" fill="#fff" font-size="15" text-anchor="middle" font-weight="bold">KY-003</text>
+  <rect x="120" y="125" width="40" height="30" fill="#111" stroke="#9ca3af"/>
+  <text x="140" y="175" fill="#d1d5db" font-size="12" text-anchor="middle">Hall-Schalter (A3144)</text>
+  <g font-size="14" fill="#fff"><text x="60" y="215">S</text><text x="130" y="215">+</text><text x="200" y="215">−</text></g>
+  <!-- Leitungen -->
+  <g stroke-width="4" fill="none">
+    <path d="M65 230 V280 H420" stroke="#f59e0b"/>
+    <path d="M135 230 V310 H420" stroke="#dc2626"/>
+    <path d="M205 230 V340 H420" stroke="#111"/>
+  </g>
+  <g font-size="14" fill="#111">
+    <text x="250" y="274">Signal</text><text x="250" y="304">+5 V</text><text x="250" y="334">GND</text>
+  </g>
+  <!-- Arduino -->
+  <rect x="420" y="250" width="200" height="110" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+  <g font-size="13" fill="#111">
+    <text x="430" y="285">Pin (D3 / D9–D12)</text><text x="430" y="315">5V/GND, linker Pin</text><text x="430" y="345">5V/GND, rechter Pin</text>
+  </g>
+  <!-- Logik -->
+  <g font-size="14" fill="#111">
+    <text x="660" y="95" font-weight="bold">Logik</text>
+    <text x="660" y="120">Magnet vor dem Sensor → Ausgang LOW</text>
+    <text x="660" y="142">Firmware: INPUT_PULLUP, HALL_ACTIVE = LOW</text>
+    <text x="660" y="164">Nadel: Interrupt auf fallende Flanke (D3)</text>
+    <text x="660" y="210" font-weight="bold" fill="#1e5fa8">Empfohlen gegen Störungen</text>
+    <text x="660" y="234" font-size="13">• geschirmtes Kabel, Schirm nur am Arduino auf GND</text>
+    <text x="660" y="254" font-size="13">• externer Pull-up 4,7 kΩ nach 5 V</text>
+    <text x="660" y="274" font-size="13">• 1 kΩ in Reihe + 100 nF gegen GND am Pin</text>
+    <text x="660" y="294" font-size="13">• Abstand zu Motorkabeln, Nähmaschinenmotor,</text>
+    <text x="660" y="312" font-size="13">   Fußanlasser und Netzkabeln (≥ 10 cm)</text>
+    <text x="660" y="340" font-size="12" fill="#555">(Empfehlung, im aktuellen Aufbau noch nicht umgesetzt)</text>
+  </g>
+</svg>

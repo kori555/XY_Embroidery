@@ -1,0 +1,13 @@
+# Übersetzt und gepackt (build.sh / build.ps1)
+build/
+
+# Bibliotheken der alten PEmbroider-Version; das Stickprogramm 3 braucht keine mehr.
+lib/*.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/

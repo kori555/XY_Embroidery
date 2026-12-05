@@ -1,0 +1,86 @@
+--- a/embroidery_firmware.ino	2026-09-24 21:36:31
++++ b/embroidery_firmware.ino	2026-09-24 21:36:31
+@@ -302,7 +302,11 @@
+ // einer davon aus, ist das IMMER ein Fehlerfall (der EDGE_MARGIN_STEPS-Puffer
+ // haelt normale Bewegungen davon grundsaetzlich fern) - sofort stoppen statt
+ // dem (moeglicherweise falschen) Steps-Zaehler weiter zu vertrauen.
+-void doMove(long tx, long ty) {
++bool faulted = false;   // ERR MOVE_LIMIT gesehen: bis zum naechsten HOME keine Fahrt
++
++// synced = Fahrt zwischen zwei Nadelstichen (nur dann ist W FAST aussagekraeftig).
++// Rueckgabe false = Endsensor ausgeloest, Fahrt abgebrochen.
++bool doMove(long tx, long ty, bool synced) {
+   bool clamped = false;
+   if (tx >  limitX) { tx =  limitX; clamped = true; }
+   if (tx < -limitX) { tx = -limitX; clamped = true; }
+@@ -327,13 +331,16 @@
+ 
+   if (tripped) {
+     disableMotors();  // sofort - nicht die Bewegung zu Ende fahren lassen
++    bufHead = bufTail = 0;           // Restpuffer verwerfen (sonst faehrt er beim naechsten ENABLE)
++    faulted = true;
+     Serial.println(F("ERR MOVE_LIMIT"));
+-    return;
++    return false;
+   }
+ 
+   if (clamped) Serial.println(F("W BOUNDS"));
+   // Bewegung laenger als halbe Nadelperiode -> Maschine zu schnell
+-  if (needlePeriodMs > 0 && dur * 2 > needlePeriodMs) Serial.println(F("W FAST"));
++  if (synced && needlePeriodMs > 0 && dur * 2 > needlePeriodMs) Serial.println(F("W FAST"));
++  return true;
+ }
+ 
+ // --- Serielle Befehle ----------------------------------------------------
+@@ -344,24 +351,28 @@
+   if (strcmp(line, "PING") == 0) {
+     Serial.println(F("READY"));
+   } else if (strcmp(line, "HOME") == 0) {
++    faulted = false;
+     enableMotors();
+     homeAll();
+   } else if (strcmp(line, "CENTER") == 0) {
+-    doMove(0, 0);
+-    Serial.println(F("OK CENTER"));
++    if (faulted) Serial.println(F("ERR FAULTED"));
++    else if (doMove(0, 0, false)) Serial.println(F("OK CENTER"));
++    else Serial.println(F("ERR TRAVEL_LIMIT"));   // bewusst nicht "ERR MOVE_LIMIT" (das ist asynchron)
+   } else if (strncmp(line, "MOVE", 4) == 0) {
+     char *xt = strtok(line + 4, " ");
+     char *yt = strtok(NULL, " ");
+     long x = xt ? atol(xt) : 0;
+     long y = yt ? atol(yt) : 0;
+-    if (!bufPush(x, y)) Serial.println(F("F"));
++    if (faulted) { /* nach Sicherheitsabbruch nichts mehr puffern */ }
++    else if (!bufPush(x, y)) Serial.println(F("F"));
+   } else if (strncmp(line, "JOG", 3) == 0) {
+     char *xt = strtok(line + 3, " ");
+     char *yt = strtok(NULL, " ");
+     long dx = xt ? atol(xt) : 0;
+     long dy = yt ? atol(yt) : 0;
+-    doMove(stepperX.currentPosition() + dx, stepperY.currentPosition() + dy);
+-    Serial.println(F("OK JOG"));
++    if (faulted) Serial.println(F("ERR FAULTED"));
++    else if (doMove(stepperX.currentPosition() + dx, stepperY.currentPosition() + dy, false)) Serial.println(F("OK JOG"));
++    else Serial.println(F("ERR TRAVEL_LIMIT"));
+   } else if (strcmp(line, "ENABLE") == 0) {
+     enableMotors();  Serial.println(F("OK ENABLE"));
+   } else if (strcmp(line, "DISABLE") == 0) {
+@@ -443,11 +454,12 @@
+     needleFlag = false;
+     long tx, ty;
+     if (bufPop(tx, ty)) {
+-      doMove(tx, ty);
+-      executed++;
+-      Serial.print(F("S "));
+-      Serial.print(executed); Serial.print(' ');
+-      Serial.println(needlePeriodMs);
++      if (doMove(tx, ty, true)) {
++        executed++;
++        Serial.print(F("S "));
++        Serial.print(executed); Serial.print(' ');
++        Serial.println(needlePeriodMs);
++      }
+     } else {
+       Serial.print(F("I "));
+       Serial.println(needlePeriodMs);

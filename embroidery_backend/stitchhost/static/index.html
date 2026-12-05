@@ -1,0 +1,4133 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stickmaschine</title>
+<style>
+  /* ---------------------------------------------------------------
+     Werkstatt-Steuerpult. Neutraltoene leicht ins Stahlblau gezogen,
+     alle Messwerte in Monospace mit tabular-nums: auf dieser Seite
+     ist praktisch jede Zahl eine physikalische Groesse, die sich
+     live aendert - da darf nichts springen.
+
+     Layout-Idee: die Bedienkarten links liegen in Spalten FESTER
+     Breite. Klappt man Karten zu, passen sie in weniger Spalten;
+     die eingesparte Breite bekommt automatisch die Arbeitsflaeche
+     rechts (siehe layoutOps()). Deshalb ist Einklappen hier nicht
+     nur Aufraeumen, sondern vergroessert direkt die Vorschau.
+  --------------------------------------------------------------- */
+  :root {
+    color-scheme: dark;
+
+    --void:    #0a0c11;
+    --panel:   #141922;
+    --raise:   #1b212c;
+    --edge:    #252c3a;
+
+    --ink:   #e8ebf2;
+    --ink-2: #99a2b5;
+    --ink-3: #656e82;
+
+    --accent:    #4d7cfe;
+    --accent-hi: #6b93ff;
+    --thread:    #ff5d4e;
+    --go:        #35d07f;
+    --warn:      #e6a95a;
+
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+
+    --r-card: 12px;
+    --r-ctl: 8px;
+    --gap: 14px;
+    --col-w: 320px;
+
+    --shadow-card: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.7);
+    --shadow-pop:  0 2px 6px rgba(0,0,0,.45), 0 18px 40px -16px rgba(0,0,0,.8);
+
+    --ease: cubic-bezier(.2, .7, .3, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    padding: 0 16px 14px;
+    background:
+      radial-gradient(1200px 600px at 15% -8%, #141b28 0%, transparent 60%),
+      var(--void);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;              /* Seite selbst scrollt nie - siehe .ops */
+  }
+
+  /* ---------- Kopfleiste: Identitaet, Navigation, Live-Telemetrie ----
+     Die Messwerte stehen bewusst hier oben statt in einer eigenen
+     Karte: so sind sie auch beim Arbeiten in der Konfiguration
+     sichtbar, und die Arbeitsflaeche bekommt die ganze rechte Spalte. */
+  .topbar {
+    display: flex; align-items: center; gap: 22px;
+    padding: 12px 4px 11px;
+    border-bottom: 1px solid var(--edge);
+    margin-bottom: var(--gap);
+    flex: 0 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; flex: 0 0 auto; }
+  .brand svg { display: block; }
+  .brand h1 { font-size: 15px; font-weight: 620; margin: 0; letter-spacing: -.01em; }
+  .brand p {
+    margin: 1px 0 0; font-size: 11px; color: var(--ink-3);
+    font-family: var(--mono); letter-spacing: -.02em;
+  }
+
+  .pagetabs { display: flex; gap: 4px; flex: 0 0 auto; }
+  .pagetab {
+    background: transparent; border: 1px solid transparent; color: var(--ink-2);
+    padding: 7px 15px; border-radius: var(--r-ctl); font-size: 13.5px;
+    font-family: inherit; cursor: pointer;
+    transition: color .18s var(--ease), background .18s var(--ease);
+  }
+  .pagetab:hover { color: var(--ink); background: #ffffff09; }
+  .pagetab.active {
+    color: var(--ink); background: var(--raise); border-color: var(--edge);
+    box-shadow: inset 0 1px 0 #ffffff0d;
+  }
+
+  .telemetry {
+    margin-left: auto; display: flex; align-items: stretch; gap: 0;
+    border: 1px solid var(--edge); border-radius: 10px;
+    background: #10141c; overflow: hidden; flex: 0 1 auto; min-width: 0;
+  }
+  .metric { padding: 5px 13px; min-width: 0; }
+  .metric + .metric { border-left: 1px solid var(--edge); }
+  .metric span {
+    display: block; font-size: 9.5px; text-transform: uppercase;
+    letter-spacing: .09em; color: var(--ink-3); font-weight: 650;
+  }
+  .metric b {
+    display: block; font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 13px; font-weight: 600; letter-spacing: -.02em; white-space: nowrap;
+  }
+  .badges { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+  @media (max-width: 1500px) { .metric.opt { display: none; } }
+  @media (max-width: 1150px) { .telemetry { display: none; } }
+
+  /* ---------- Arbeitszone ---------- */
+  .work {
+    display: grid;
+    grid-template-columns: max-content minmax(400px, 1fr);
+    gap: var(--gap);
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .ops {
+    display: grid;
+    grid-template-columns: repeat(var(--n, 3), var(--col-w));
+    gap: var(--gap);
+    align-items: start;
+    min-height: 0;
+    overflow-y: auto;             /* nur DIESER Bereich scrollt, falls noetig */
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    padding-right: 2px;
+  }
+  .ops-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+  .rail { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; min-height: 0; }
+
+  @media (max-width: 1080px) {
+    body { overflow: auto; }
+    .work { grid-template-columns: minmax(0, 1fr); }
+    .ops { overflow: visible; }
+    .rail { min-height: 460px; }
+  }
+
+  /* ---------- Karten ---------- */
+  .card {
+    background: linear-gradient(var(--panel), #12161e);
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .card-head {
+    display: flex; align-items: center; gap: 9px;
+    padding: 11px 13px; width: 100%;
+    background: transparent; border: none; border-radius: var(--r-card);
+    color: var(--ink-3); cursor: pointer; text-align: left;
+    font: inherit; font-size: 10.5px; font-weight: 650;
+    text-transform: uppercase; letter-spacing: .1em;
+    box-shadow: none;
+    transition: color .16s var(--ease), background .16s var(--ease);
+  }
+  .card-head:hover { color: var(--ink-2); background: #ffffff06; transform: none; box-shadow: none; }
+  .card-head .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card-head .chev {
+    flex: 0 0 auto; width: 13px; height: 13px; color: var(--ink-3);
+    transition: transform .22s var(--ease);
+  }
+  .card.collapsed .card-head .chev { transform: rotate(-90deg); }
+  .card-head[data-fixed] { cursor: default; }
+  .card-head[data-fixed] .chev { display: none; }
+
+  .card-body { padding: 0 14px 14px; min-height: 0; display: flex; flex-direction: column; }
+  .card.collapsed > .card-body { display: none; }
+  .card.collapsed { }
+
+  /* ---------- Bedienelemente ---------- */
+  button {
+    background: var(--raise); color: var(--ink);
+    border: 1px solid var(--edge); border-radius: var(--r-ctl);
+    padding: 8px 13px; cursor: pointer; font-size: 13px;
+    font-family: inherit; font-weight: 500;
+    box-shadow: inset 0 1px 0 #ffffff0a, 0 1px 2px rgba(0,0,0,.3);
+    transition: background .16s var(--ease), border-color .16s var(--ease),
+                transform .1s var(--ease), box-shadow .16s var(--ease);
+  }
+  button:hover:not(:disabled) {
+    background: #232a37; border-color: #37415480; transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 #ffffff12, 0 4px 10px -4px rgba(0,0,0,.6);
+  }
+  button:active:not(:disabled) { transform: translateY(0) scale(.985); }
+  button:disabled { opacity: .38; cursor: not-allowed; }
+
+  button.primary {
+    background: linear-gradient(var(--accent-hi), var(--accent));
+    border-color: #6d92ff; color: #fff; font-weight: 570;
+    box-shadow: inset 0 1px 0 #ffffff33, 0 2px 10px -3px #4d7cfe80;
+  }
+  button.primary:hover:not(:disabled) {
+    background: linear-gradient(#7ea1ff, #5583ff);
+    box-shadow: inset 0 1px 0 #ffffff40, 0 6px 16px -5px #4d7cfe99;
+  }
+  button.danger {
+    background: linear-gradient(#c04a41, #a13a32); border-color: #c8564c; color: #fff;
+    box-shadow: inset 0 1px 0 #ffffff22, 0 2px 10px -3px #ff5d4e55;
+  }
+  button.danger:hover:not(:disabled) { background: linear-gradient(#d0554b, #b1423a); }
+  button.small { padding: 5px 10px; font-size: 12px; }
+  /* Parameter passen nicht mehr zum angezeigten Muster */
+  button.stale {
+    background: linear-gradient(#e0a44a, #c98a2e); border-color: #eab766; color: #241a08;
+    animation: stalePulse 1.8s ease-in-out infinite;
+  }
+  @keyframes stalePulse { 50% { box-shadow: 0 0 0 4px #e6a95a26; } }
+
+  .seg { display: flex; gap: 3px; padding: 3px; background: #0e121a;
+         border: 1px solid var(--edge); border-radius: 9px; margin-bottom: 12px; }
+  button.tab {
+    flex: 1; background: transparent; border: 1px solid transparent;
+    box-shadow: none; color: var(--ink-2); padding: 6px 8px; font-size: 12.5px;
+  }
+  button.tab:hover:not(:disabled) { background: #ffffff08; transform: none; box-shadow: none; }
+  button.tab.active {
+    background: var(--raise); color: var(--ink); border-color: var(--edge);
+    box-shadow: inset 0 1px 0 #ffffff0f;
+  }
+
+  select, input[type=text], input[type=number], input[type=file] {
+    background: #0e121a; color: var(--ink);
+    border: 1px solid var(--edge); border-radius: var(--r-ctl);
+    padding: 7px 9px; width: 100%; font-family: inherit; font-size: 13px;
+    transition: border-color .16s var(--ease), box-shadow .16s var(--ease);
+  }
+  input[type=number] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  select:hover, input:hover:not(:disabled) { border-color: #333d4e; }
+  select:focus-visible, input:focus-visible, button:focus-visible {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #4d7cfe33;
+  }
+  button:focus-visible { box-shadow: 0 0 0 3px #4d7cfe4d; }
+  input[type=file] { padding: 6px; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+  input[type=file]::file-selector-button {
+    background: var(--raise); color: var(--ink); border: 1px solid var(--edge);
+    border-radius: 6px; padding: 5px 11px; margin-right: 10px; cursor: pointer;
+    font-family: inherit; font-size: 12px; transition: background .16s var(--ease);
+  }
+  input[type=file]::file-selector-button:hover { background: #262e3c; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+
+  .row { display: flex; gap: 8px; margin-bottom: 9px; align-items: center; }
+  .row:last-child { margin-bottom: 0; }
+  .row label { flex: 1; font-size: 12.5px; color: var(--ink-2);
+               display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .row label.narrow { flex: 0 0 100px; cursor: default; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  /* Transport oben in der Leiste: die Bedienung des laufenden Auftrags ist
+     immer erreichbar (auch im Konfigurations-Tab) und nimmt der Vorschau
+     keinen Platz mehr weg. */
+  .transport { display: flex; gap: 7px; flex: 0 0 auto; }
+  .transport button { padding: 7px 14px; font-size: 13px; white-space: nowrap; }
+
+  .jogpad {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    width: min(180px, 100%); margin: 2px auto 0;
+  }
+  .jogpad button { padding: 0; height: 40px; font-size: 16px; }
+  .jogpad button#jogCenter { color: var(--accent-hi); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .badge.ok  { background: #133224; color: #6fe3a4; border-color: #1e5138; }
+  .badge.bad { background: #34191a; color: #f08b84; border-color: #55272a; }
+  .badge.warn{ background: #352a14; color: #ecc07d; border-color: #55432090; }
+  .badge.ok::before { animation: livePulse 2.2s ease-in-out infinite; }
+  @keyframes livePulse { 50% { opacity: .35; } }
+
+  .chip {
+    font-size: 11px; font-family: var(--mono); color: var(--ink-3);
+    background: #0e121a; border: 1px solid var(--edge);
+    padding: 3px 8px; border-radius: 6px; white-space: nowrap;
+  }
+  .chip.on { color: var(--warn); border-color: #55432090; background: #2a2214; }
+
+  .stat {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+    font-size: 12.5px; color: var(--ink-2);
+    padding: 6px 0; border-bottom: 1px solid #1e2430;
+  }
+  .stat:last-child { border-bottom: none; }
+  .stat b {
+    color: var(--ink); font-weight: 600;
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    letter-spacing: -.02em; text-align: right;
+  }
+
+  .hint { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; }
+
+  progress {
+    width: 100%; height: 6px; border: none; border-radius: 4px;
+    background: #0e121a; overflow: hidden; display: block;
+  }
+  progress::-webkit-progress-bar { background: #0e121a; border-radius: 4px; }
+  progress::-webkit-progress-value {
+    background: linear-gradient(90deg, var(--accent), #7aa0ff);
+    border-radius: 4px; transition: width .3s var(--ease);
+  }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 4px; }
+
+  /* ---------- Arbeitsflaeche ---------- */
+  .rail .card.surface-card { flex: 1 1 auto; }
+  .surface-card > .card-body { flex: 1 1 auto; }
+  .surface {
+    flex: 1 1 auto; min-height: 140px;
+    border: 1px solid var(--edge); border-radius: 10px; overflow: hidden;
+    background: #0a0d13; box-shadow: inset 0 1px 0 #ffffff08;
+    display: flex; flex-direction: column;
+  }
+  .toolrail {
+    display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
+    padding: 6px 8px; background: #10141c; border-bottom: 1px solid var(--edge);
+  }
+  .toolrail-label {
+    font-size: 9.5px; text-transform: uppercase; letter-spacing: .1em;
+    color: var(--ink-3); margin-right: 4px; font-weight: 650;
+  }
+  .toolrail-sep { width: 1px; height: 18px; background: var(--edge); margin: 0 4px; }
+  .tool {
+    padding: 0; width: 30px; height: 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2);
+  }
+  .tool svg { width: 15px; height: 15px; display: block; }
+  .tool:hover:not(:disabled) {
+    background: var(--raise); border-color: var(--edge); color: var(--ink);
+    transform: none; box-shadow: none;
+  }
+  .tool.active {
+    background: #1c2a4d; border-color: #3559a8; color: #9fbcff;
+    box-shadow: inset 0 1px 0 #ffffff14;
+  }
+  .toolrail .spacer { flex: 1; }
+
+  .canvas-wrap { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+
+  /* Rechenanzeige */
+  #busyOverlay { position: absolute; inset: 0; display: grid; place-items: center;
+                 background: #0b0e14b8; backdrop-filter: blur(2px); z-index: 6;
+                 animation: fadeIn .12s ease-out; }
+  #busyOverlay[hidden] { display: none; }
+  @keyframes fadeIn { from { opacity: 0; } }
+  .busy-card { min-width: 268px; max-width: 82%; padding: 16px 18px; border-radius: 12px;
+               background: #141922f2; border: 1px solid #2a3340;
+               box-shadow: 0 12px 34px #0009; display: grid; gap: 10px;
+               grid-template-columns: auto 1fr; align-items: center; }
+  .busy-spinner { width: 20px; height: 20px; border-radius: 50%;
+                  border: 2.5px solid #2a3340; border-top-color: #5b82d8;
+                  animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy-spinner { animation-duration: 2.4s; } }
+  .busy-text { display: grid; gap: 2px; }
+  .busy-text strong { font-size: 13px; color: var(--ink); }
+  .busy-text span { font-size: 12px; color: var(--ink-2); }
+  .busy-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px;
+              background: #222a36; overflow: hidden; position: relative; }
+  .busy-bar > i { display: block; height: 100%; border-radius: 3px; background: #5b82d8;
+                  width: 30%; transition: width .2s linear; }
+  /* Solange kein Schrittzaehler vorliegt, laeuft der Balken unbestimmt durch -
+     ehrlicher als ein erfundener Prozentwert. */
+  .busy-bar.indeterminate > i { width: 34%; animation: slide 1.15s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+  .busy-foot { grid-column: 1 / -1; display: flex; justify-content: space-between;
+               gap: 10px; font-size: 11.5px; color: var(--ink-3, #7d879c); }
+  #busyElapsed { font-variant-numeric: tabular-nums; }
+  canvas#preview {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: block; background: transparent; cursor: grab; touch-action: none;
+  }
+  canvas#preview:active { cursor: grabbing; }
+  canvas#preview.erasing, canvas#preview.erasing:active { cursor: crosshair; }
+  canvas#preview.aligning, canvas#preview.aligning:active { cursor: move; }
+  #camLayer {
+    position: absolute; inset: 0; overflow: hidden; display: none;
+    pointer-events: none;
+  }
+  #camLayer.on { display: block; }
+  #camVideo, #camStill {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; transform-origin: 50% 50%; display: block;
+  }
+  #camStill { display: none; }
+  #camLayer.frozen #camVideo { display: none; }
+  #camLayer.frozen #camStill { display: block; }
+
+  #hoverReadout, #zoomHint {
+    position: absolute; pointer-events: none;
+    background: #0a0d13cc; backdrop-filter: blur(4px);
+    border: 1px solid #ffffff10; border-radius: 6px;
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+  }
+  #hoverReadout { top: 8px; left: 8px; font-size: 11px; color: var(--ink-2); padding: 3px 8px; }
+  /* Oben rechts statt unten rechts: unten liegt jetzt die Legende, und bei
+     schmaler Zeichenflaeche stiessen beide sonst zusammen. */
+  #zoomHint {
+    top: 8px; right: 8px; font-size: 10px; color: var(--ink-3);
+    padding: 3px 8px; text-align: right; max-width: 45%;
+  }
+
+  /* Legende liegt IN der Zeichenflaeche - sie erklaert, was dort zu sehen
+     ist, und kostet so keine eigene Zeile darunter. */
+  .legend {
+    position: absolute; left: 8px; bottom: 8px; z-index: 2;
+    display: flex; flex-wrap: wrap; gap: 4px 11px;
+    font-size: 10.5px; color: var(--ink-3); pointer-events: none;
+    background: #0a0d13cc; backdrop-filter: blur(4px);
+    border: 1px solid #ffffff10; border-radius: 6px; padding: 4px 8px;
+    max-width: calc(100% - 16px);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .legend i.dashed { border-radius: 0; width: 13px; height: 0;
+                     border-top: 2px dashed var(--thread); background: none; }
+  .legend i.jump { border-radius: 0; width: 13px; height: 0;
+                   border-top: 2px dotted #7d879c; background: none; }
+  .legend i.crit { border-radius: 0; width: 13px; height: 0;
+                   border-top: 2.5px solid #ff9d3d; background: none; }
+
+  .jumpcheck {
+    display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+    margin-top: 10px; flex: 0 0 auto;
+  }
+  .jumpcheck label { font-size: 12.5px; color: var(--ink-2);
+                     display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .jumpcheck .chip.crit { color: #ff9d3d; border-color: #6b431a; background: #2c1d0e; }
+  .jumpcheck .chip.fine { color: #6fe3a4; border-color: #1e5138; background: #133224; }
+  .jumpcheck .chip.warn { color: #f2b45c; border-color: #6b4d1a; background: #2c240e; }
+
+  /* Auswahlleiste in derselben Bernsteinfarbe wie die Markierung im Bild -
+     so ist ohne Lesen klar, dass beide zusammengehoeren. */
+  .selection-bar {
+    border: 1px solid #6b4d1a; border-radius: 10px; background: #241c0d99;
+    padding: 8px 10px; animation: slideIn .18s ease-out;
+  }
+  .selection-bar .chip.on { color: #f2b45c; border-color: #6b4d1a; background: #2c240e; }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(-4px); } }
+
+  .inspect-bar { display: block; border: 1px solid #6b431a; border-radius: 10px;
+                 background: #241a0d99; padding: 9px 11px; animation: slideIn .18s ease-out; }
+  .inspect-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .inspect-head #inspectNums { font-size: 12px; color: var(--ink-2);
+                               font-variant-numeric: tabular-nums; }
+  .inspect-cause { font-size: 12.5px; color: var(--ink); line-height: 1.5; margin-bottom: 5px; }
+  .inspect-advice { font-size: 12.5px; color: #ffb870; line-height: 1.5; margin-bottom: 9px; }
+  .inspect-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* Nur in der Pause: nach einem Fadenriss gezielt an eine Stelle. Dieselbe
+     Bernsteinfarbe wie die anderen "jetzt handeln"-Leisten. */
+  .seek-bar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+              border: 1px solid #6b4d1a; border-radius: 10px; background: #241c0d99;
+              padding: 8px 10px; margin: 2px 0 9px; font-size: 12.5px;
+              animation: slideIn .18s ease-out; }
+  .seek-bar b { color: #f2b45c; font-weight: 600; }
+  .seek-bar input { width: 7.5em; }
+  .seek-bar .seek-info { flex-basis: 100%; font-size: 12px; color: var(--ink-2); }
+  .seek-bar .seek-info:empty { display: none; }
+
+  /* Fortschritt UND Zeitachse in einem Element: die Fuellung ist der echte
+     Stand, der Griff die frei ziehbare Vorschau. */
+  .scrub { position: relative; height: 18px; margin-bottom: 4px; }
+  .scrub-track {
+    position: absolute; left: 0; right: 0; top: 6px; height: 6px;
+    background: #0e121a; border-radius: 4px; overflow: hidden;
+  }
+  .scrub-done {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+    background: linear-gradient(90deg, var(--go), #6fe3a4);
+    transition: width .25s var(--ease);
+  }
+  .scrub-ahead {
+    position: absolute; top: 0; bottom: 0; width: 0;
+    background: #35d07f33;
+  }
+  .scrub input[type=range] {
+    position: absolute; inset: 0; width: 100%; margin: 0;
+    background: transparent; -webkit-appearance: none; appearance: none;
+  }
+  .scrub input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 18px; border-radius: 3px;
+    background: var(--ink); border: 1px solid #0009; cursor: grab;
+    box-shadow: 0 1px 3px #000a;
+  }
+  .scrub input[type=range]::-moz-range-thumb {
+    width: 12px; height: 18px; border-radius: 3px;
+    background: var(--ink); border: 1px solid #0009; cursor: grab;
+  }
+  .scrub-info {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+    font-size: 11.5px; color: var(--ink-3);
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .scrub-info button { font-family: var(--sans); }
+
+  /* Kleines (i) mit Erklaerung - haelt die Musterkarte frei von Fliesstext */
+  .info {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 15px; height: 15px; flex: 0 0 auto; border-radius: 50%;
+    border: 1px solid var(--edge); background: #0e121a;
+    color: var(--ink-3); font-size: 10px; font-weight: 700;
+    cursor: help; position: relative; font-family: var(--sans);
+  }
+  .info:hover { color: var(--accent-hi); border-color: #3559a8; }
+  .info::after {
+    content: attr(data-info);
+    position: absolute; bottom: calc(100% + 7px); right: -6px; z-index: 30;
+    width: 260px; padding: 9px 11px;
+    background: #10141c; border: 1px solid var(--edge); border-radius: 8px;
+    box-shadow: var(--shadow-pop);
+    font-size: 11.5px; font-weight: 400; line-height: 1.5;
+    color: var(--ink-2); text-align: left; white-space: normal;
+    opacity: 0; pointer-events: none; transform: translateY(3px);
+    transition: opacity .15s var(--ease), transform .15s var(--ease);
+  }
+  .info:hover::after, .info:focus-visible::after { opacity: 1; transform: translateY(0); }
+
+  /* Vorwarnung vor einer kritischen Stelle - muss man aus dem Augenwinkel
+     erfassen koennen, waehrend man an der Maschine sitzt. */
+  .critalert {
+    margin-top: 9px; padding: 9px 12px; border-radius: 9px;
+    border: 1px solid #6b431a; background: #2c1d0e; color: #ffc98a;
+    font-size: 12.5px; display: flex; align-items: baseline; gap: 10px;
+  }
+  .critalert { flex-direction: column; gap: 5px; align-items: stretch; }
+  .critrow { display: flex; align-items: baseline; gap: 8px; }
+  .critalert b {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 14px; color: #ff9d3d;
+  }
+  /* Dauerhafte Anzeige der zulaessigen Geschwindigkeit direkt bei den
+     Stich-Einstellungen - so muss man nicht erst konvertieren, um sie zu sehen. */
+  .speedbadge {
+    margin: 2px 0 9px; padding: 6px 9px; border-radius: 7px;
+    background: #10141c; border: 1px solid var(--edge);
+    font-size: 11.5px; color: var(--ink-2); line-height: 1.45;
+  }
+  .speedbadge b {
+    font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink);
+  }
+  .speedbadge.warn { border-color: #6b431a; background: #2c1d0e; color: #ffc98a; }
+  .speedbadge.warn b { color: #ff9d3d; }
+  .critalert.now { border-color: #a4451f; background: #3a1c0c; }
+  .critalert.now b { color: #ff7a45; }
+
+  #warnLog {
+    font-size: 11.5px; font-family: var(--mono); color: var(--warn);
+    max-height: 56px; overflow-y: auto; white-space: pre-wrap;
+    margin-top: 9px; flex: 0 0 auto;
+  }
+  #warnLog:empty { display: none; }
+
+  details.sub { margin-top: 10px; flex: 0 0 auto; }
+  details.sub > summary {
+    list-style: none; cursor: pointer; font-size: 11.5px; color: var(--ink-2);
+    display: flex; align-items: center; gap: 7px; padding: 5px 0;
+  }
+  details.sub > summary::-webkit-details-marker { display: none; }
+  details.sub > summary::before {
+    content: '▸'; color: var(--ink-3); transition: transform .2s var(--ease);
+  }
+  details.sub[open] > summary::before { transform: rotate(90deg); }
+
+  .banner {
+    display: none; position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 40;
+    border-radius: 12px; padding: 15px 18px;
+    align-items: center; justify-content: space-between; gap: 16px;
+    box-shadow: var(--shadow-pop);
+  }
+  .banner.show { display: flex; animation: bannerIn .34s var(--ease) both; }
+  @keyframes bannerIn { from { opacity: 0; transform: translateY(14px); } }
+  .banner.warn   { background: #2e2410; border: 1px solid #6d5527; }
+  .banner.info   { background: #0f2e2e; border: 1px solid #2a6b68; }
+  .banner.danger { background: #33130f; border: 1px solid #7d2f26; }
+  .banner span { font-size: 13.5px; }
+  .banner .actions { display: flex; gap: 8px; flex: 0 0 auto; }
+
+  .hoop-row {
+    display: flex; align-items: center; gap: 9px; padding: 7px 0;
+    border-bottom: 1px solid #1e2430; font-size: 12.5px;
+  }
+  .hoop-row:last-child { border-bottom: none; }
+  .hoop-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hoop-row .size {
+    color: var(--ink-2); flex: 0 0 auto;
+    font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+      <circle cx="13" cy="13" r="9.5" stroke="#35405a" stroke-width="1.6"/>
+      <circle cx="13" cy="13" r="6" stroke="#4d7cfe" stroke-width="1.6"/>
+      <path d="M13 1.5v5M13 19.5v5" stroke="#ff5d4e" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="13" cy="13" r="1.6" fill="#ff5d4e"/>
+    </svg>
+    <div>
+      <h1>Stickmaschine</h1>
+      <p>X/Y-Rahmen &middot; Nadel-Hall-Takt</p>
+    </div>
+  </div>
+
+  <nav class="pagetabs">
+    <button class="pagetab active" id="pageTabSticken">Sticken</button>
+    <button class="pagetab" id="pageTabConfig">Konfiguration</button>
+  </nav>
+
+  <div class="transport">
+    <button id="startBtn" class="primary" disabled>Sticken starten</button>
+    <button id="pauseBtn">Pause</button>
+    <button id="stopBtn" class="danger">Stop</button>
+  </div>
+
+  <div class="telemetry">
+    <div class="metric"><span>Stiche</span><b id="stStitches">0 / 0</b></div>
+    <div class="metric"><span>Verbleibend</span><b id="stEta">-</b></div>
+    <div class="metric opt"><span>Tempo</span><b id="stSpeed">-</b></div>
+    <div class="metric opt"><span>Farbe</span><b id="stColor">0 / 0</b></div>
+    <div class="metric"><span>Position</span><b id="stPos">-</b></div>
+  </div>
+
+  <div class="badges">
+    <span id="connBadge" class="badge bad">getrennt</span>
+    <span id="stStateBadge" class="badge warn">bereit</span>
+  </div>
+</header>
+
+<!-- =================== STICKEN =================== -->
+<main id="pageSticken" class="work">
+  <div class="ops" id="opsSticken">
+
+    <section class="card" data-card="verbindung">
+      <button class="card-head"><span class="title">Verbindung</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row">
+          <select id="portSelect"></select>
+          <button id="refreshPorts" title="Ports aktualisieren" style="flex:0 0 auto">&#8635;</button>
+        </div>
+        <div class="row"><button id="connectBtn" class="primary" style="flex:1">Verbinden</button></div>
+        <div class="grid2" style="margin-bottom:9px">
+          <button id="homeBtn">HOME</button>
+          <button id="centerBtn">CENTER</button>
+          <button id="enableBtn">Motoren an</button>
+          <button id="disableBtn">Motoren aus</button>
+        </div>
+        <div class="grid2" style="margin-bottom:7px">
+          <button id="gotoFirstBtn" disabled>Zum ersten Stich</button>
+          <button id="traceCenterBtn" disabled>Zur Mustermitte</button>
+          <button id="dryRunBtn" disabled>Trockenlauf</button>
+          <span class="info" tabindex="0" data-info="Faehrt das Muster bei ausgeschalteter Naehmaschine ab, damit du siehst, wo es wirklich landet und ob der Rahmen irgendwo anstoesst - bevor zum ersten Mal eine Nadel im Stoff war. Es wird nur eine Auswahl der Stichpunkte angefahren, sonst dauerte es so lange wie das Sticken selbst.">i</span>
+        </div>
+        <div class="row" style="margin-bottom:4px">
+          <span class="chip" style="flex:0 0 auto">Ecken</span>
+          <button id="corner0" class="small" style="flex:1" disabled>&#8601; lu</button>
+          <button id="corner1" class="small" style="flex:1" disabled>&#8600; ru</button>
+          <button id="corner2" class="small" style="flex:1" disabled>&#8599; ro</button>
+          <button id="corner3" class="small" style="flex:1" disabled>&#8598; lo</button>
+        </div>
+        <div class="row" style="margin-bottom:9px">
+          <label class="narrow">Fahrtempo</label>
+          <select id="traceSpeed">
+            <option value="2">sehr langsam</option>
+            <option value="4" selected>langsam</option>
+            <option value="10">zuegig</option>
+            <option value="0">voll</option>
+          </select>
+          <span class="info" tabindex="0" data-info="Die Firmware kennt keine Geschwindigkeitsvorgabe. Langsam heisst deshalb: die Fahrt wird in kurze Teilstuecke zerlegt, zwischen denen der Rahmen kurz haelt - so kann man in Ruhe schauen, wo das Muster landet.">i</span>
+        </div>
+
+        <div class="row" style="margin-bottom:6px">
+          <label class="narrow">Schrittweite</label>
+          <input id="jogStep" type="number" value="5" step="1">
+          <span class="chip">mm</span>
+        </div>
+        <div class="jogpad">
+          <span></span><button data-dx="0" data-dy="1" title="hoch">&uarr;</button><span></span>
+          <button data-dx="-1" data-dy="0" title="links">&larr;</button>
+          <button id="jogCenter" title="Zur Mitte">&#9673;</button>
+          <button data-dx="1" data-dy="0" title="rechts">&rarr;</button>
+          <span></span><button data-dx="0" data-dy="-1" title="runter">&darr;</button><span></span>
+        </div>
+
+        <div class="row" style="margin-top:9px">
+          <button id="setCenterBtn" style="flex:1" disabled>Mustermitte hier setzen</button>
+          <button id="resetCenterBtn" class="small" style="flex:0 0 auto" disabled>zurueck</button>
+          <span class="info" tabindex="0" data-info="Der eingespannte Stoff sitzt selten genau mittig im Schlitten. Fahre mit den Pfeilen dorthin, wo die Mustermitte auf dem Stoff liegen soll, und setze sie hier. Der nutzbare Weg verkleinert sich dabei um die Verschiebung, damit das Muster nie gegen den Anschlag faehrt.">i</span>
+        </div>
+        <div id="centerInfo" class="hint" style="margin-top:6px;display:none"></div>
+
+        <div id="hoopInfo" class="stat" style="margin-top:11px"><span>Rahmen (mechanisch)</span><b>noch nicht gemessen</b></div>
+      </div>
+    </section>
+
+    <section class="card" data-card="groesse">
+      <button class="card-head"><span class="title">Groesse &amp; Ausrichtung</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row">
+          <label class="narrow">Rahmen</label>
+          <select id="hoopSelect"><option value="">- mechanisches Maximum -</option></select>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="narrow">Breite</label>
+          <input id="targetWidth" type="number" step="0.1" min="0.1">
+          <span class="chip">cm</span>
+        </div>
+        <div class="row">
+          <label class="narrow">Hoehe</label>
+          <input id="targetHeight" type="number" step="0.1" min="0.1">
+          <span class="chip">cm</span>
+        </div>
+        <div class="row"><label><input type="checkbox" id="lockAspect" checked> Seitenverhaeltnis sperren</label></div>
+        <div class="row">
+          <label><input type="checkbox" id="mirrorX"> Spiegel X</label>
+          <label><input type="checkbox" id="mirrorY"> Spiegel Y</label>
+        </div>
+        <div class="row">
+          <span class="chip" style="flex:0 0 auto">Drehen</span>
+          <button id="rotLeftBtn" class="small" style="flex:1" title="Motiv um 90 Grad gegen den Uhrzeigersinn drehen (wie in der Vorschau zu sehen). Die Reihenfolge der Stiche bleibt unveraendert.">&#8634; 90&deg;</button>
+          <button id="rotRightBtn" class="small" style="flex:1" title="Motiv um 90 Grad im Uhrzeigersinn drehen (wie in der Vorschau zu sehen). Die Reihenfolge der Stiche bleibt unveraendert.">&#8635; 90&deg;</button>
+          <span id="rotInfo" class="chip" style="flex:0 0 auto;min-width:3.2em;text-align:center">0&deg;</span>
+        </div>
+        <div id="rotHint" class="hint" style="display:none">Gedreht: Breite und Hoehe oben gelten fuer das ungedrehte Motiv.</div>
+        <div id="hoopWarning" class="hint" style="display:none;color:var(--warn)"></div>
+      </div>
+    </section>
+
+    <section class="card" data-card="muster">
+      <button class="card-head"><span class="title">Muster</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row" style="margin-bottom:11px">
+          <select id="savedSelect"><option value="">- gespeicherte Muster -</option></select>
+          <button id="savePatternBtn" class="small" style="flex:0 0 auto" disabled>Speichern</button>
+          <button id="deletePatternBtn" class="small" style="flex:0 0 auto" disabled>&times;</button>
+        </div>
+
+        <div class="seg">
+          <button class="tab active" id="tabFile">Datei</button>
+          <button class="tab" id="tabPng">Aus Bild erstellen</button>
+        </div>
+
+        <div id="panelFile">
+          <input id="fileInput" type="file" accept=".dst,.pes,.jef,.exp,.vp3,.xxx,.pec,.svg">
+
+          <span class="info" tabindex="0" data-info="Uebernimmt eine fertig digitalisierte Stickdatei unveraendert: Massstab genau 1:1, Position aus der Datei, keine Anpassung an den Rahmen. Bei digitalisierten Dateien sind Satinbreiten, Fuelldichten und Unterlagen fuer GENAU EINE Groesse gerechnet - jede Skalierung reisst Satinnaehte auf oder perforiert den Stoff. Ohne den Haken wird das Muster wie bisher auf die eingestellte Groesse gebracht. Jede Bearbeitung (Radieren, Zeichnen, Optimieren) hebt den Original-Zustand auf.">i</span>
+          <div class="hint">Stickdateien (DST, PES, JEF, EXP, VP3, XXX, PEC) und SVG.</div>
+        </div>
+
+        <div id="panelPng" style="display:none">
+          <input id="pngInput" type="file" accept="image/png,image/jpeg">
+          <div id="pngInfo" class="hint"></div>
+
+          <div class="row" style="margin-top:11px">
+            <label class="narrow">Verfahren</label>
+            <select id="pngMethod">
+              <option value="fill">Flaeche (Fuellung)</option>
+              <option value="outline">Kontur (Umriss)</option>
+              <option value="centerline">Mittellinie (duenne Linien)</option>
+              <option value="oneline">One-Line-Art (eine durchgehende Linie)</option>
+              <option value="spiral">Spirale (Flaeche ohne Spruenge)</option>
+            </select>
+            <span class="info" tabindex="0" id="pngMethodInfo" data-info=""></span>
+          </div>
+
+          <div class="row" style="margin-top:10px">
+            <label class="narrow">Farben</label>
+            <input id="pngColors" type="number" value="1" step="1" min="1" max="8">
+            <span class="info" tabindex="0" data-info="In wie viele Garnfarben das Bild zerlegt wird. Bei mehr als einer Farbe haelt die Maschine zwischendurch an, damit du das Garn wechseln kannst.">i</span>
+          </div>
+          <div class="row" id="pngFillAngleRow">
+            <label class="narrow">Fuellrichtung</label>
+            <input id="pngFillAngle" type="number" value="0" step="15" min="-90" max="90">
+            <span class="chip">Grad</span>
+            <span class="info" tabindex="0" data-info="In welcher Richtung die Fuellzeilen laufen. Sie sollten QUER zur Form liegen, nicht laengs: bei einem waagerechten Balken also 90 Grad. Laengs laufende Fuellzeilen ergeben sehr lange Stiche und wirken streifig.">i</span>
+          </div>
+          <div class="row" id="pngFillOffsetRow">
+            <label class="narrow">Stichversatz</label>
+            <input id="pngFillOffset" type="number" value="0.5" step="0.1" min="0" max="1">
+            <span class="info" tabindex="0" data-info="Wie weit die Einstiche von Zeile zu Zeile gegeneinander versetzt werden, als Anteil der Stichlaenge. Bei 0 liegen alle Einstiche exakt uebereinander - das gibt eine sichtbare Rille und perforiert den Stoff entlang einer einzigen Faserlinie. 0.5 setzt jede zweite Zeile auf Lueckenmitte.">i</span>
+          </div>
+          <div class="row" id="pngDensityRow">
+            <label class="narrow">Zeilenabstand</label>
+            <input id="pngDensity" type="number" value="0.45" step="0.05" min="0.1">
+            <span class="chip">mm</span>
+            <span class="info" tabindex="0" data-info="Abstand der Fuellzeilen zueinander. Kleiner = dichter gefuellt und deckender, aber deutlich mehr Stiche. Gilt nur fuer die Flaechenfuellung.">i</span>
+          </div>
+          <div class="row">
+            <label class="narrow">Stichlaenge</label>
+            <input id="pngStitch" type="number" value="1.6" step="0.1" min="0.5">
+            <span class="chip">mm</span>
+            <span class="info" tabindex="0" data-info="Abstand zwischen zwei Nadeleinstichen ENTLANG der Linie. Kleiner = feinere Kurven und mehr Stiche. Macht die Linie NICHT dicker - dafuer ist die Stichart zustaendig.">i</span>
+          </div>
+          <div class="row" id="pngStyleRow">
+            <label class="narrow">Stichart</label>
+            <select id="pngStyle">
+              <option value="single">Einfach (duenne Naht)</option>
+              <option value="triple">Dreifach (kraeftiger)</option>
+              <option value="satin">Satin (breite Naht)</option>
+            </select>
+            <span class="info" tabindex="0" data-info="So machst du Linien dicker. Einfach = eine Naht, so duenn wie der Faden. Dreifach = dieselbe Bahn dreimal, wirkt kraeftiger aber nicht breiter. Satin = die Nadel pendelt quer zur Linie und erzeugt eine wirklich breite, geschlossene Naht (wie bei gekaufter Stickschrift).">i</span>
+          </div>
+
+          <div class="row" id="pngWidthRow" style="display:none">
+            <label class="narrow">Strichbreite</label>
+            <input id="pngLineWidth" type="number" value="1.5" step="0.1" min="0.2" max="12">
+            <span class="chip">mm</span>
+            <span class="info" tabindex="0" data-info="Wie breit die Satinnaht quer zur Linie wird - das ist der Regler fuer 'dickere Striche'. Die Breite begrenzt die moegliche Naehgeschwindigkeit, weil jeder Pendelschlag zwischen zwei Nadeleinstichen geschafft werden muss.">i</span>
+          </div>
+          <div class="row" id="pngUnderlayRow" style="display:none">
+            <label><input type="checkbox" id="pngUnderlay" checked> Unterlage unter die Satinnaht</label>
+            <span class="info" tabindex="0" data-info="Naeht vor der Satinnaht eine Mittellinie und einen lockeren Zickzack darunter. Die hebt die Decknaht an - ohne sie sinkt sie in den Stoff und wirkt duenn, egal wie breit sie gerechnet ist. Das ist der haeufigste Grund fuer 'zu duenne' Striche.">i</span>
+          </div>
+          <div class="row" id="pngSatinDensityRow" style="display:none">
+            <label class="narrow">Satin-Dichte</label>
+            <input id="pngSatinDensity" type="number" value="0.4" step="0.1" min="0.1" max="2">
+            <span class="chip">mm</span>
+            <span class="info" tabindex="0" data-info="Wie weit die Naht je Pendelschlag vorrueckt. Kleiner = dichter und deckender, aber mehr Stiche. Aendert die Breite NICHT, nur wie geschlossen die Flaeche wirkt.">i</span>
+          </div>
+          <div class="speedbadge" id="pngSpeedBadge" style="display:none"></div>
+
+          <div class="row">
+            <label class="narrow">Entrauschen</label>
+            <input id="pngDespeckle" type="number" value="0.6" step="0.1" min="0">
+            <span class="chip">mm</span>
+            <span class="info" tabindex="0" data-info="Entfernt Rauschflecken kleiner als dieser Kantenlaenge, bevor Konturen gesucht werden - typisch bei abfotografierten Motiven mit Stoffstruktur. 0 = aus. Bei sehr feinen echten Details kleiner stellen.">i</span>
+          </div>
+          <div class="row">
+            <label class="narrow">Schwelle</label>
+            <input id="pngThreshold" type="number" placeholder="automatisch" min="0" max="255">
+            <span class="chip">0-255</span>
+            <span class="info" tabindex="0" data-info="Ab welcher Helligkeit ein Bildpunkt zum Motiv gehoert. Leer lassen = automatisch (Otsu). Nur setzen, wenn die automatische Trennung bei einem Bild danebenliegt.">i</span>
+          </div>
+
+          <div class="row" style="margin-top:10px">
+            <label><input type="checkbox" id="pngSkipBg" checked> Hintergrund ueberspringen</label>
+            <span class="info" tabindex="0" data-info="Erkennt die Hintergrundfarbe am Bildrand und laesst sie weg. Ausschalten, wenn das Motiv selbst bis an den Rand geht.">i</span>
+          </div>
+          <div class="row" id="pngOrderRow">
+            <label><input type="checkbox" id="pngOptimizeOrder" checked> Sprungreihenfolge optimieren</label>
+            <span class="info" tabindex="0" data-info="Sortiert getrennte Konturen nach raeumlicher Naehe und verbessert die Reihenfolge nach (2-opt). Vermeidet lange Sprungfaeden quer durchs Motiv - diese Maschine hat keinen Fadenabschneider.">i</span>
+          </div>
+          <div class="row" id="pngFaithfulRow">
+            <label><input type="checkbox" id="pngFaithful" checked> Bildgetreue Linien</label>
+            <span class="info" tabindex="0" data-info="Folgt den Linien des Bildes genauer als die Pixel: gerade Linien werden gerade statt treppenfoermig, Kurven und abgerundete Ecken bleiben rund, echte Ecken bekommen einen Einstich genau auf der Ecke. Aus = altes Verhalten.">i</span>
+          </div>
+
+          <button id="pngConvertBtn" class="primary" style="width:100%;margin-top:12px">Neu konvertieren</button>
+          <div class="hint" id="pngStaleHint" style="display:none;color:var(--warn)">
+            Parameter geaendert. Neu konvertieren erzeugt das Muster aus dem Bild neu -
+            deine von Hand gezeichneten und geloeschten Linien gehen dabei verloren.
+          </div>
+        </div>
+
+        <div id="patternStats" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+
+  </div>
+
+  <aside class="rail">
+    <section class="card surface-card">
+      <div class="card-head" data-fixed>
+        <span class="title">Arbeitsflaeche</span>
+        <span class="chip" id="eraseStatus">nichts geloescht</span>
+      </div>
+      <div class="card-body">
+        <!-- Ein einziger Balken fuer beides: die Fuellung zeigt den ECHTEN
+             Fortschritt, der Griff laesst sich unabhaengig davon ziehen, um
+             im Muster vor- und zurueckzuschauen. Deshalb kein zweiter
+             Abspiel-Regler mehr. -->
+        <div class="scrub" id="scrubWrap">
+          <div class="scrub-track">
+            <div class="scrub-done" id="scrubDone"></div>
+            <div class="scrub-ahead" id="scrubAhead"></div>
+          </div>
+          <input id="scrub" type="range" min="0" max="1" value="0" step="1">
+        </div>
+        <div class="scrub-info">
+          <span id="scrubText">-</span>
+          <span class="grow"></span>
+          <button id="scrubPlayBtn" class="small">Vorschau abspielen</button>
+          <button id="scrubLiveBtn" class="small" style="display:none">Zum Live-Stand</button>
+        </div>
+        <!-- Fadenriss: die letzten Stiche sind gefahren, aber ohne Faden im
+             Stoff. Erscheint nur in der Pause, weil es nur dort etwas bewirkt.
+             Die Nummer zaehlt wie die Stichanzeige oben; wer auf der Zeitachse
+             zieht, bekommt deren Stelle hier eingetragen. -->
+        <div class="seek-bar" id="seekBar" style="display:none">
+          <b>Fadenriss</b>
+          <button id="seekBackBtn" class="small" title="Einen Stich zurueck - der Rahmen faehrt sofort mit">&#9664; 1 Stich</button>
+          <label for="seekInput">Weiter ab Stich</label>
+          <input id="seekInput" type="number" min="1" step="1">
+          <button id="seekGoBtn" class="small primary">Anfahren</button>
+          <button id="seekFwdBtn" class="small" title="Einen Stich vor - der uebersprungene wird nicht genaeht">1 Stich &#9654;</button>
+          <span class="info" tabindex="0" data-info="Nach einem Fadenriss: erst die Nadel mit dem Handrad nach OBEN drehen. Dann die Stelle waehlen, an der der Faden noch im Stoff ist - Nummer eintippen, auf der Zeitachse hinziehen oder mit den Pfeilen stichweise fahren. Der Rahmen faehrt sofort dorthin, der naechste Nadelstich trifft genau diesen Stich. Faden einfaedeln, dann 'Weiter'. Vorwaerts uebersprungene Stiche werden nicht genaeht.">i</span>
+          <div class="seek-info" id="seekInfo"></div>
+        </div>
+
+
+        <div class="surface">
+          <div class="toolrail">
+            <span class="toolrail-label">Radierer</span>
+            <button class="tool" data-tool="rect" id="toolRect" title="Rechteck-Bereich loeschen" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="2.2" y="3.5" width="11.6" height="9" rx="1"/></svg>
+            </button>
+            <button class="tool" data-tool="circle" id="toolCircle" title="Kreis-Bereich loeschen" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="8" cy="8" r="5.5"/></svg>
+            </button>
+            <button class="tool" data-tool="lasso" id="toolLasso" title="Freien Bereich loeschen" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 2.4c3.3 0 5.9 1.9 5.9 4.3S11.3 11 8 11c-1 0-2-.2-2.8-.5"/>
+                <path d="M5.2 10.5C3.2 9.7 2.1 8.3 2.1 6.7c0-1.5 1-2.8 2.6-3.6"/>
+                <path d="M5.2 10.5c-.5.9-.4 2 .3 2.6"/></svg>
+            </button>
+            <span class="toolrail-sep"></span>
+            <span class="toolrail-label">Zeichnen</span>
+            <button class="tool" data-tool="line" id="toolLine" title="Gerade Linie hinzufuegen" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round">
+                <path d="M3 13 13 3"/><circle cx="3" cy="13" r="1.6" fill="currentColor" stroke="none"/>
+                <circle cx="13" cy="3" r="1.6" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button class="tool" data-tool="draw" id="toolDraw" title="Freihandlinie hinzufuegen" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 11c2.5 0 2.5-6 5-6s2.5 6 5 6 2-2.5 2-2.5"/></svg>
+            </button>
+            <span class="toolrail-sep"></span>
+            <span class="toolrail-label">Markieren</span>
+            <button class="tool" data-tool="selrect" id="toolSelRect" title="Rechteck markieren" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-dasharray="2.5 1.8">
+                <rect x="2.2" y="3.5" width="11.6" height="9" rx="1"/></svg>
+            </button>
+            <button class="tool" data-tool="selcircle" id="toolSelCircle" title="Kreis markieren" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-dasharray="2.5 1.8">
+                <circle cx="8" cy="8" r="5.5"/></svg>
+            </button>
+            <button class="tool" data-tool="sellasso" id="toolSelLasso" title="Frei markieren" aria-pressed="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.5 1.8">
+                <path d="M8 2.4c3.3 0 5.9 1.9 5.9 4.3S11.3 11 8 11c-1 0-2-.2-2.8-.5"/>
+                <path d="M5.2 10.5C3.2 9.7 2.1 8.3 2.1 6.7c0-1.5 1-2.8 2.6-3.6"/>
+                <path d="M5.2 10.5c-.5.9-.4 2 .3 2.6"/></svg>
+            </button>
+            <span class="toolrail-sep"></span>
+            <button class="tool" data-tool="inspect" id="toolInspect"
+                    title="Einzelne Spruenge untersuchen (ab weniger als 30)" aria-pressed="false" disabled>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round">
+                <circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2 14 14"/></svg>
+            </button>
+            <span class="toolrail-sep"></span>
+            <button class="tool" id="eraseUndoBtn" title="Letzte Aenderung rueckgaengig" disabled>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 8h7a3 3 0 0 1 0 6H6"/><path d="M5.5 5.5 3 8l2.5 2.5"/></svg>
+            </button>
+            <button class="tool" id="eraseResetBtn" title="Alle Loeschungen zuruecknehmen" disabled>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13.2 2.6v2.9h-2.9"/></svg>
+            </button>
+            <span class="spacer"></span>
+            <button class="tool" id="fitToggle" title="Ansicht: ganzes Muster - klicken fuer den ganzen Rahmen"
+                    style="width:auto;padding:0 9px;font-size:11.5px">Muster</button>
+            <span class="chip" id="toolHint">Ansicht</span>
+          </div>
+
+          <div class="canvas-wrap">
+            <div id="camLayer">
+              <video id="camVideo" autoplay playsinline muted></video>
+              <img id="camStill" alt="">
+            </div>
+            <canvas id="preview"></canvas>
+            <div id="hoverReadout">X 0.00 &middot; Y 0.00 cm</div>
+            <div class="legend">
+              <span><i style="background:#5b82d8"></i> Naht</span>
+              <span><i class="jump"></i> Sprung</span>
+              <span><i style="background:#e0409a"></i> Verbinder</span>
+              <span><i style="background:var(--go)"></i> genaeht</span>
+              <span><i style="background:var(--thread)"></i> Position</span>
+              <span><i class="crit"></i> zu weit</span>
+            </div>
+            <div id="zoomHint">Scroll: Zoom &middot; Ziehen: Verschieben &middot; Doppelklick: Reset</div>
+
+            <!-- Rechenanzeige. Liegt UEBER der Vorschau, weil dort hingesehen
+                 wird - und zeigt bewusst die Laufzeit mit: eine tickende Uhr
+                 ist der einzige Beweis, dass wirklich noch gerechnet wird. -->
+            <div id="busyOverlay" hidden>
+              <div class="busy-card">
+                <div class="busy-spinner" aria-hidden="true"></div>
+                <div class="busy-text">
+                  <strong id="busyTask">Wird berechnet</strong>
+                  <span id="busyPhase">wird vorbereitet</span>
+                </div>
+                <div class="busy-bar"><i id="busyBar"></i></div>
+                <div class="busy-foot">
+                  <span id="busyElapsed">0,0 s</span>
+                  <span id="busySlow" hidden>Bei verzweigten Motiven kann das dauern.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Auswahl: erscheint erst, wenn wirklich etwas markiert ist. Hier
+             haengen drei Dinge zusammen, die dieselbe Markierung brauchen:
+             ein Teilstueck abtrennen, die Stichart nur dort aendern, und den
+             Bereich fuellen. -->
+        <!-- Lupe: erklaert EINE Stelle. Die Optimierer holen heraus, was
+             automatisch geht - was uebrig bleibt, muss der Mensch entscheiden,
+             und dafuer braucht er den Grund. -->
+        <div class="jumpcheck inspect-bar" id="inspectBar" style="display:none">
+          <div class="inspect-head">
+            <span class="chip crit" id="inspectWhich">Sprung 1 von 12</span>
+            <span id="inspectNums"></span>
+            <span class="spacer"></span>
+            <button id="inspectPrev" class="small ghost" title="vorheriger">&#8249;</button>
+            <button id="inspectNext" class="small ghost" title="naechster">&#8250;</button>
+            <button id="inspectClose" class="small ghost">Schliessen</button>
+          </div>
+          <div class="inspect-cause" id="inspectCause"></div>
+          <div class="inspect-advice" id="inspectAdvice"></div>
+          <div class="inspect-actions">
+            <button id="inspectFixBtn" class="small">Diese Stelle ausbessern</button>
+            <button id="inspectDelBtn" class="small ghost">Verursachendes Stueck loeschen</button>
+            <button id="inspectGotoBtn" class="small ghost">In der Zeitachse zeigen</button>
+          </div>
+        </div>
+
+        <div class="jumpcheck selection-bar" id="selectionBar" style="display:none">
+          <span class="chip on" id="selectionCount">0 Stiche markiert</span>
+          <select id="selectionAction" style="flex:1">
+            <option value="part">Als eigenes Teilstueck abtrennen</option>
+            <option value="restyle">Stichart nur hier aendern</option>
+            <option value="fill">Bereich fuellen</option>
+            <option value="erase">Markierten Bereich loeschen</option>
+          </select>
+          <button id="selectionApplyBtn" class="small">Ausfuehren</button>
+          <button id="selectionClearBtn" class="small ghost">Auswahl aufheben</button>
+          <span class="info" tabindex="0" data-info="Teilstueck abtrennen: der markierte Teil wird als eigene Vorlage gespeichert und aus dem aktuellen Muster entfernt. Damit stickst du z.B. erst die dicken Aussenlinien und danach die feine Schrift - die Vorlage bringt die Lage des Originals mit, sie sitzt also spaeter genau richtig. Stichart nur hier: wendet die unten eingestellte Stichart nur auf den markierten Teil an. Fuellen: legt eine Pendelnaht in den Bereich.">i</span>
+        </div>
+
+        <!-- Stichart nachtraeglich: wirkt auf JEDES geladene Muster, also auch
+             auf importierte Stick- und SVG-Dateien, bei denen es gar keine
+             PNG-Umwandlung gab. -->
+        <div class="jumpcheck" id="restyleBar">
+          <select id="restyleStyle" style="width:150px;flex:0 0 auto">
+            <option value="single">Einfach</option>
+            <option value="triple">Dreifach</option>
+            <option value="satin">Satin (breit)</option>
+          </select>
+          <label class="narrow" style="white-space:nowrap">Breite mm</label>
+          <input id="restyleWidth" type="number" value="2.0" step="0.1" min="0" style="width:74px">
+          <label style="white-space:nowrap"><input type="checkbox" id="restyleUnderlay" checked> Unterlage</label>
+          <button id="restyleBtn" class="small" disabled>Stichart anwenden</button>
+          <span class="info" tabindex="0" data-info="Aendert die Stichart eines schon geladenen Musters nachtraeglich - auch bei importierten Dateien. Ist oben etwas markiert, gilt die Aenderung nur dort. Die Breite wird automatisch auf das begrenzt, was die Maschine bei der eingestellten Geschwindigkeit schafft.">i</span>
+          <span class="chip" id="restyleNote" style="display:none"></span>
+        </div>
+
+        <div class="jumpcheck">
+          <label><input type="checkbox" id="jumpCheckToggle"> Kritische Spruenge pruefen</label>
+          <span class="chip" id="jumpCheckResult">aus</span>
+          <button id="jumpRepairBtn" class="small" disabled>Automatisch ausbessern</button>
+        </div>
+
+        <!-- Sprungvermeidung: gilt fuer JEDES geladene Muster, also auch fuer
+             importierte Stick- und SVG-Dateien. -->
+        <div class="jumpcheck">
+          <button id="routeBtn" class="small primary" disabled>Spruenge entfernen</button>
+          <label style="white-space:nowrap">verbunden ab
+            <input id="routeTouch" type="number" value="1.5" step="0.1" min="0.3" max="5" style="width:58px"> mm</label>
+          <label style="white-space:nowrap" title="Teile, die sich nicht beruehren, werden an ihren naechsten Punkten mit einer kurzen genaehten Bruecke verbunden. Ist eine Bruecke laenger als das, gibt es dort stattdessen eine Pause zum Fadenabschneiden (0 = immer naehen).">Bruecke bis
+            <input id="routeBridge" type="number" value="10" step="1" min="0" max="200" style="width:58px"> mm</label>
+          <label style="white-space:nowrap" title="Originalstiche, die laenger sind, als der Rahmen bei der eingestellten Naehgeschwindigkeit zwischen zwei Nadelstichen faehrt, auf ihrer eigenen Linie teilen (versetzt, damit keine Einstichlinie entsteht)."><input type="checkbox" id="routeSplitLong" checked> lange Stiche teilen</label>
+          <label style="white-space:nowrap"><input type="checkbox" id="showConnectors" checked> Verbinder zeigen</label>
+          <button id="compareBtn" class="small ghost" disabled title="Gedrueckt halten: das Original aus der Datei zeigen">Vorher / Nachher</button>
+          <span class="chip" id="routeResult" style="display:none"></span>
+          <span class="info" tabindex="0" data-info="Entfernt alle Spruenge: jeder Uebergang wird genaeht, moeglichst ueber Faden, der SPAETER noch genaeht wird und ihn dann zudeckt. Teile, die sich nicht beruehren, werden an ihren naechstgelegenen Punkten mit einer kurzen Bruecke verbunden (kuerzer geht es nicht). Die Reihenfolge wird so gewaehlt, dass moeglichst wenig Verbinder obenauf oder ueber blankem Stoff liegt - auch rueckwaerts geplant, damit lange Wege am Anfang liegen, wo die spaetere Naht sie verdeckt. Was sich in der Datei kreuzend ueberlagert (Umriss auf Fuellung, Satin auf Unterlage), behaelt seine Reihenfolge. Kein Stich wird laenger, als der Rahmen bei der eingestellten Naehgeschwindigkeit faehrt. Verbinder sind pink markiert. 'verbunden ab': naeher beieinander liegende Faeden gelten als verbunden. Rueckgaengig stellt die Datei exakt wieder her.">i</span>
+          <select id="optimizeMode" style="display:none"><option value="resample">Stichabstaende neu setzen</option></select>
+          <button id="optimizeBtn" class="small ghost" disabled title="Stichabstaende neu setzen - nur fuer selbst erzeugte Muster, eine Stickdatei bleibt unveraendert">Stichabstaende</button>
+        </div>
+
+        <!-- Ein Hinweisfeld fuer ALLES, was waehrend des Stickens wichtig ist:
+             naechste kritische Stelle, gedrosselte Satinbreite, Bearbeitungs-
+             sperre. Sonst muesste man mehrere Stellen im Blick behalten. -->
+        <div id="critAlert" class="critalert" style="display:none"></div>
+
+        <div id="warnLog"></div>
+
+        <details class="sub" id="camPanel">
+          <summary>Kamera-Overlay</summary>
+          <div class="row" style="margin-top:6px">
+            <select id="camDevice"><option value="">- Kamera waehlen -</option></select>
+            <button id="camToggleBtn" style="flex:0 0 auto">Start</button>
+          </div>
+          <div id="camControls" style="display:none">
+            <div class="row">
+              <button id="camAlignBtn" style="flex:1">Ausrichten</button>
+              <button id="camFreezeBtn" style="flex:1">Standbild</button>
+            </div>
+            <div class="hint" id="camAlignHint">Bei aktivem "Ausrichten" verschiebt Ziehen das Kamerabild statt der Ansicht; Scrollen skaliert es.</div>
+            <div class="row" style="margin-top:8px">
+              <label class="narrow">Drehung</label>
+              <input id="camRotation" type="range" min="-180" max="180" step="0.5" value="0">
+              <span class="chip" id="camRotationVal">0&deg;</span>
+            </div>
+            <div class="row">
+              <label class="narrow">Deckkraft</label>
+              <input id="camOpacity" type="range" min="10" max="100" step="1" value="60">
+              <span class="chip" id="camOpacityVal">60%</span>
+            </div>
+            <div class="row">
+              <label><input type="checkbox" id="camMirror"> Spiegeln</label>
+              <button id="camResetBtn" class="small" style="flex:0 0 auto">Zuruecksetzen</button>
+            </div>
+            <div class="hint">Rahmen-Preset waehlen, dann ausrichten, bis der eingeblendete Rahmen mit dem echten uebereinstimmt. Die Ausrichtung ist in Millimetern gespeichert und bleibt beim Zoomen und beim Vergroessern des Fensters erhalten.</div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<!-- =================== KONFIGURATION =================== -->
+<main id="pageConfig" class="work" style="display:none">
+  <div class="ops" id="opsConfig">
+    <section class="card" data-card="kalibrierung">
+      <button class="card-head"><span class="title">Kalibrierung</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row">
+          <label class="narrow">Steps/mm</label>
+          <input id="cfgStepsPerMm" type="number" step="0.1">
+          <button id="cfgStepsSaveBtn" class="small" style="flex:0 0 auto">Speichern</button>
+        </div>
+        <div class="hint">
+          Muss mit STEPS_PER_MM in embroidery_firmware.ino uebereinstimmen.
+          Vorgehen: HOME, eine bekannte Strecke jog-en, real nachmessen, Wert
+          proportional korrigieren (neu = alt &times; befohlen / gemessen).
+          Nach dem Aendern ist ein neues HOME noetig.
+        </div>
+        <div class="row" style="margin-top:14px">
+          <label class="narrow">Punkte-Puffer</label>
+          <input id="cfgBufferAhead" type="number" step="1" min="1">
+          <button id="cfgBufferSaveBtn" class="small" style="flex:0 0 auto">Speichern</button>
+        </div>
+        <div class="hint">Wie viele Stiche dem Firmware-Puffer (Kapazitaet 32) hoechstens vorausgesendet werden. In der Regel nicht noetig zu aendern.</div>
+      </div>
+    </section>
+
+    <section class="card" data-card="maschine">
+      <button class="card-head"><span class="title">Naehmaschine</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row">
+          <label class="narrow">Geschwindigkeit</label>
+          <input id="cfgSpm" type="number" value="600" step="50" min="60" max="2000">
+          <span class="chip">/min</span>
+        </div>
+        <div class="hint">
+          Wie schnell die Naehmaschine bei deiner Pedalstellung naeht. Daraus
+          folgt, wie weit der Rahmen zwischen zwei Einstichen ueberhaupt fahren
+          kann - Grundlage der Sprungpruefung in der Arbeitsflaeche. Sobald
+          wirklich genaeht wird, benutzt die Pruefung automatisch die gemessene
+          Geschwindigkeit statt diesen Wert.
+        </div>
+        <div class="stat" style="margin-top:10px"><span>Max. Weg je Stich</span><b id="cfgMaxMove">-</b></div>
+
+        <div class="row" style="margin-top:16px">
+          <label class="narrow">Vernaehstiche</label>
+          <input id="cfgTieStitches" type="number" value="3" step="1" min="0" max="10">
+          <button id="cfgTieSaveBtn" class="small" style="flex:0 0 auto">Speichern</button>
+        </div>
+        <div class="hint">
+          Zusaetzliche Nadelstiche auf derselben Stelle - je am Anfang und am
+          Ende. Der Rahmen bewegt sich dabei nicht, die Maschine sticht
+          mehrfach ins selbe Loch und verknotet den Faden dort. Ohne das zieht
+          sich der Faden am Anfang heraus und das Ende droeselt auf. 0 = aus.
+        </div>
+
+        <div class="row" style="margin-top:16px">
+          <label class="narrow">Testquadrat</label>
+          <input id="testSquareSize" type="number" value="10" step="1" min="3">
+          <span class="chip">mm</span>
+        </div>
+        <button id="testSquareBtn" style="width:100%;margin-top:8px">Testquadrat sticken</button>
+        <div class="hint">Naeht ein kleines Fuellquadrat in eine Rahmenecke, um vorab die Fadenspannung zu pruefen.</div>
+      </div>
+    </section>
+
+    <section class="card" data-card="sensor">
+      <button class="card-head"><span class="title">Sensor-Test</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div class="row"><label><input type="checkbox" id="sensorLiveToggle"> Live auslesen</label></div>
+        <div id="sensorTable"></div>
+        <div id="sensorHint" class="hint">Verbinden (Tab "Sticken"), dann Haken setzen. Zeigt den rohen Pin-Pegel (0/1): aendert er sich gar nicht, wenn du den Magneten an den Sensor haeltst, ist der falsche Pin verkabelt oder das Kabel defekt; aendert er sich andersherum (1 statt 0 bei Magnet), ist die Sensor-Polaritaet invertiert.</div>
+      </div>
+    </section>
+
+    <section class="card" data-card="presets">
+      <button class="card-head"><span class="title">Rahmen-Presets</span>
+        <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+      <div class="card-body">
+        <div id="hoopTable"><div class="hint">Noch keine Presets angelegt.</div></div>
+        <div class="row" style="margin-top:14px"><input id="newHoopName" type="text" placeholder="Name"></div>
+        <div class="row">
+          <input id="newHoopWidth" type="number" placeholder="Breite (cm)" step="0.5" min="0.5">
+          <input id="newHoopHeight" type="number" placeholder="Hoehe (cm)" step="0.5" min="0.5">
+        </div>
+        <div class="row">
+          <input id="newHoopCorner" type="number" placeholder="Eckenradius (cm)" step="0.5" min="0">
+          <button id="newHoopAddBtn" class="small" style="flex:0 0 auto">Hinzufuegen</button>
+        </div>
+        <div class="hint">
+          Presets begrenzen den nutzbaren Stickbereich zusaetzlich zum echten,
+          gemessenen Rahmen - nie mehr als das mechanische Limit. Der
+          Eckenradius bildet abgerundete Rahmenecken ab: das Muster wird dann
+          so weit verkleinert, dass auch seine Ecken innerhalb der Rundung
+          bleiben (0 = eckiger Rahmen).
+        </div>
+      </div>
+    </section>
+  </div>
+
+</main>
+
+<div id="pauseBanner" class="banner warn">
+  <span id="pauseMsg"></span>
+  <button id="resumeBtn" class="primary">Weiter</button>
+</div>
+<div id="faultBanner" class="banner danger">
+  <span id="faultMsg"></span>
+  <button id="faultAckBtn" class="primary">Verstanden</button>
+</div>
+<div id="testSquareBanner" class="banner info">
+  <span>Testquadrat fertig - Fadenspannung in Ordnung?</span>
+  <div class="actions">
+    <button id="testSquareAgainBtn">Nochmal</button>
+    <button id="testSquareContinueBtn" class="primary">Weiter zum Muster</button>
+  </div>
+</div>
+<div id="resumeJobBanner" class="banner info">
+  <span id="resumeJobMsg"></span>
+  <div class="actions">
+    <button id="discardJobBtn">Verwerfen</button>
+    <button id="resumeJobBtn" class="primary">Fortsetzen</button>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+let mechLimitMm = null;      // {x, y} - mechanisch GEMESSENE halbe Rahmengroesse (aus HOME)
+let hoopLimitMm = null;      // {x, y} - aktuell WIRKSAME halbe Rahmengroesse (Preset ODER mechanisch)
+let hoopCornerMm = 0;        // Eckenradius des gewaehlten Rahmens
+let rotationDeg = 0;         // Drehung des Motivs: 0/90/180/270 (siehe "Drehen in 90-Grad-Schritten")
+let homing = false;          // HOME laeuft - der HOME-Knopf bricht dann ab
+let hasPattern = false;
+let previewPoints = [];
+let naturalWidthMm = 0, naturalHeightMm = 0;
+let lastFitScale = null;
+let stitchedTrail = [];
+let currentPos = [0, 0];
+let lastWarnSeq = 0;
+let lastDoneCount = 0;
+let lastJobKind = null;
+// fit: 'pattern' = Ansicht passt sich dem MUSTER an (Voreinstellung),
+//      'hoop'    = dem ganzen Rahmen. Frueher immer dem Rahmen: bei 267 mm
+//      Rahmen blieben fuer ein 130-mm-Motiv 2,6 Pixel je mm - der Faden
+//      wurde zur deckenden Linie und das Motiv zum Klumpen.
+const view = {zoom: 1, panX: 0, panY: 0, fit: 'pattern'};
+
+// Werkzeuge: 'rect'|'circle'|'lasso' loeschen, 'line'|'draw' hinzufuegen
+let eraseTool = null;
+let eraseDraft = null;
+let antsOffset = 0, antsTimer = null;
+const ERASE_TOOLS = ['rect', 'circle', 'lasso'];
+const DRAW_TOOLS = ['line', 'draw'];
+// Markierwerkzeuge zeichnen dieselben Formen wie der Radierer, loeschen aber
+// nichts - sie sammeln nur Bereiche. Erst der Knopf darunter entscheidet, was
+// mit dem Markierten geschieht.
+const SELECT_TOOLS = ['selrect', 'selcircle', 'sellasso'];
+const SELECT_SHAPE = {selrect: 'rect', selcircle: 'circle', sellasso: 'lasso'};
+let selectRegions = [];
+// Freihand heisst: waehrend des Ziehens laufend Punkte sammeln (statt nur
+// Anfang und Ende zu merken).
+const isFreehand = (shape) => shape === 'lasso' || shape === 'draw' || shape === 'sellasso';
+
+// Sprungpruefung (optional, blockiert das Sticken bewusst nicht)
+let jumpCheckOn = false;
+let criticalJumps = [];
+let editable = true;          // vom Server: darf das Muster gerade bearbeitet werden?
+let protectBefore = 0;        // bis hierhin ist schon genaeht - unantastbar
+let lastState = null;
+let pngLoaded = false;        // liegt ein Bild zum Konvertieren bereit?
+// Fortschritt/Zeitachse. Muss VOR applyPatternResult() deklariert sein -
+// sonst greift syncSimRange() in die temporale Todeszone von let.
+let liveDone = 0;          // vom Feeder gemeldeter, tatsaechlich genaehter Stand
+let scrubIndex = null;     // null = folgt dem Live-Stand
+let headTies = 0;          // Vernaehstiche vor dem Muster (zaehlt die Stichanzeige mit)
+let liveTotal = 0;         // Gesamtzahl laut Feeder - falls keine Vorschau geladen ist
+let scrubTimer = null;
+let widthNotice = null;    // {applied, requested, maxSpm} oder null, wenn gedrosselt
+let previewName = '';
+let hasErasures = false;      // wurde etwas WEGgeloescht? (nicht uebertragbar)
+
+// Kamera-Overlay. Die Ausrichtung liegt bewusst in MILLIMETERN (nicht in
+// Pixeln): die Zeichenflaeche aendert ihre Pixelgroesse jetzt staendig
+// (Fenstergroesse, ein-/ausgeklappte Karten), eine Pixel-Kalibrierung waere
+// danach jedes Mal falsch. In mm bleibt sie gueltig.
+let cameraOn = false, camStream = null, camAligning = false, camFrozen = false;
+const CAM_DEFAULT = {scale: 1, offsetXmm: 0, offsetYmm: 0, rotationDeg: 0, opacity: 60, mirror: false, deviceId: ''};
+let camCalib = Object.assign({}, CAM_DEFAULT,
+  JSON.parse(localStorage.getItem('camCalib2') || '{}'));
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const text = await res.text();
+    let message = text;
+    try {
+      const body = JSON.parse(text);
+      if (typeof body.detail === 'string') message = body.detail;
+      else if (Array.isArray(body.detail)) message = body.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
+    } catch (e) { /* kein JSON - Rohtext anzeigen */ }
+    alert('Fehler: ' + message);
+    throw new Error(message);
+  }
+  return res.json();
+}
+const postJson = (path, body) => api(path, {
+  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {}),
+});
+
+// ---------- Karten ein-/ausklappen + Spaltenaufteilung ----------
+// Die Spalten haben feste Breite. Passen alle Karten in weniger Spalten,
+// wird die .ops-Zone schmaler und die Arbeitsflaeche (1fr) entsprechend
+// breiter. Genau dadurch zahlt sich Einklappen sichtbar aus.
+const MAX_COLS = 3;
+let collapsed = new Set(JSON.parse(localStorage.getItem('collapsedCards') || '[]'));
+
+function saveCollapsed() {
+  localStorage.setItem('collapsedCards', JSON.stringify([...collapsed]));
+}
+
+function setCollapsed(card, on) {
+  card.classList.toggle('collapsed', on);
+  if (on) collapsed.add(card.dataset.card); else collapsed.delete(card.dataset.card);
+  saveCollapsed();
+  scheduleLayout();
+}
+
+document.querySelectorAll('.card[data-card]').forEach(card => {
+  if (collapsed.has(card.dataset.card)) card.classList.add('collapsed');
+  const head = card.querySelector('.card-head');
+  if (head && !head.hasAttribute('data-fixed')) {
+    head.onclick = () => setCollapsed(card, !card.classList.contains('collapsed'));
+  }
+});
+
+function layoutOps(ops) {
+  if (!ops || ops.offsetParent === null) return;   // versteckte Seite nicht vermessen
+  const cards = [...ops.querySelectorAll(':scope > .card, :scope > .ops-col > .card')];
+  if (!cards.length) return;
+
+  const gap = parseFloat(getComputedStyle(ops).gap) || 14;
+  const colW = parseFloat(getComputedStyle(document.documentElement)
+    .getPropertyValue('--col-w')) || 320;
+
+  // Wie viele Spalten passen ueberhaupt neben die Arbeitsflaeche?
+  const workW = ops.parentElement.clientWidth;
+  const railMin = 400;
+  const fitCols = Math.max(1, Math.floor((workW - railMin) / (colW + gap)));
+
+  // Wie viele braucht der Inhalt bei der verfuegbaren Hoehe?
+  const availH = ops.clientHeight;
+  const heights = cards.map(c => c.offsetHeight);
+  let needed = 1, used = 0;
+  for (const h of heights) {
+    if (used > 0 && used + gap + h > availH) { needed++; used = h; }
+    else { used += (used ? gap : 0) + h; }
+  }
+
+  const n = Math.max(1, Math.min(MAX_COLS, fitCols, needed));
+  ops.style.setProperty('--n', n);
+
+  // Karten neu auf n Spalten verteilen (Reihenfolge bleibt erhalten)
+  const cols = [];
+  for (let i = 0; i < n; i++) {
+    const col = document.createElement('div');
+    col.className = 'ops-col';
+    cols.push(col);
+  }
+  let ci = 0, colH = 0;
+  const perCol = Math.max(availH, 1);
+  cards.forEach((card, i) => {
+    const h = heights[i];
+    if (ci < n - 1 && colH > 0 && colH + gap + h > perCol) { ci++; colH = 0; }
+    cols[ci].appendChild(card);
+    colH += (colH ? gap : 0) + h;
+  });
+  ops.replaceChildren(...cols);
+}
+
+let layoutPending = false;
+function scheduleLayout() {
+  if (layoutPending) return;
+  layoutPending = true;
+  const run = () => {
+    if (!layoutPending) return;      // der jeweils andere Ausloeser war schneller
+    layoutPending = false;
+    layoutOps($('opsSticken'));
+    layoutOps($('opsConfig'));
+    // Zweiter Durchgang: das Umhaengen der Karten kann die Spaltenzahl und
+    // damit die Breite der Arbeitsflaeche aendern - das Bitmap muss danach
+    // nochmal nachgezogen werden.
+    resizeCanvas();
+    setTimeout(resizeCanvas, 0);
+  };
+  // rAF fuer fluessiges Timing, Timeout als Netz: in einem Hintergrund-Tab
+  // liefert der Browser keine Frames, ohne Fallback bliebe das Layout dann
+  // dauerhaft uninitialisiert (Zeichenflaeche in Standardgroesse).
+  requestAnimationFrame(run);
+  setTimeout(run, 120);
+}
+window.addEventListener('resize', scheduleLayout);
+
+// ---------- Seiten-Tabs ----------
+$('pageTabSticken').onclick = () => {
+  $('pageTabSticken').classList.add('active'); $('pageTabConfig').classList.remove('active');
+  $('pageSticken').style.display = ''; $('pageConfig').style.display = 'none';
+  scheduleLayout();
+};
+$('pageTabConfig').onclick = () => {
+  $('pageTabConfig').classList.add('active'); $('pageTabSticken').classList.remove('active');
+  $('pageConfig').style.display = ''; $('pageSticken').style.display = 'none';
+  scheduleLayout();
+};
+
+// ---------- Verbindung ----------
+async function loadPorts() {
+  const data = await api('/api/ports');
+  $('portSelect').innerHTML = data.ports.map(p => `<option value="${p}">${p}</option>`).join('')
+    || '<option value="">- keine Ports gefunden -</option>';
+}
+$('refreshPorts').onclick = loadPorts;
+
+$('connectBtn').onclick = async () => {
+  const port = $('portSelect').value;
+  if (!port) return alert('Kein Port ausgewaehlt');
+  await postJson('/api/connect', {port});
+  $('connBadge').textContent = 'verbunden';
+  $('connBadge').className = 'badge ok';
+  $('setCenterBtn').disabled = false;
+  // Nach dem Verbinden braucht man diese Karte in aller Regel nicht mehr -
+  // der gewonnene Platz geht direkt an die Arbeitsflaeche.
+  const card = document.querySelector('.card[data-card="verbindung"]');
+  if (card && !card.classList.contains('collapsed')) setCollapsed(card, true);
+};
+
+function setMechUnknown() {
+  mechLimitMm = null;
+  $('hoopInfo').innerHTML = '<span>Rahmen (mechanisch)</span><b>noch nicht gemessen</b>';
+  if (!selectedHoop()) applyHoopSelection();
+}
+
+// Waehrend HOME laeuft, wird der Knopf zu "HOME abbrechen". Die Firmware hoert
+// waehrend HOME nicht zu - das Backend startet den Arduino dafuer neu (wie beim
+// Verbinden), der Rahmen bleibt sofort stehen, die Motoren sind danach aus.
+let homeAbortRequested = false;
+function setHomeButton(zustand) {   // 'bereit' | 'laeuft' | 'bricht ab'
+  const b = $('homeBtn');
+  b.textContent = zustand === 'laeuft' ? 'HOME abbrechen' : zustand === 'bricht ab' ? 'bricht ab ...' : 'HOME';
+  b.classList.toggle('danger', zustand !== 'bereit');
+  b.disabled = zustand === 'bricht ab';
+  b.title = zustand === 'laeuft'
+    ? 'Startet den Arduino neu: der Rahmen haelt sofort an, die Motoren sind danach aus. Vor dem Sticken HOME erneut ausfuehren.'
+    : '';
+}
+$('homeBtn').onclick = async () => {
+  if (homing) {
+    if (homeAbortRequested) return;
+    homeAbortRequested = true;
+    setHomeButton('bricht ab');
+    try {
+      await api('/api/home/abort', {method: 'POST'});
+    } catch (e) {
+      // Meldung kam schon (api() zeigt sie). Lief HOME noch, darf man es erneut versuchen.
+      homeAbortRequested = false;
+      if (homing) setHomeButton('laeuft');
+    }
+    return;
+  }
+  homing = true;
+  homeAbortRequested = false;
+  setHomeButton('laeuft');
+  try {
+    const res = await fetch('/api/home', {method: 'POST'});
+    let r = null;
+    try { r = await res.json(); } catch (e) { /* keine JSON-Antwort */ }
+    if (!res.ok) {
+      if (homeAbortRequested) {
+        // Gewollt abgebrochen - kein "Fehler", nur der Hinweis, was jetzt gilt.
+        alert('HOME abgebrochen. Der Rahmen steht, die Motoren sind aus. Vor dem Sticken HOME erneut ausfuehren.');
+        return;
+      }
+      const msg = r && typeof r.detail === 'string' ? r.detail : `HTTP ${res.status}`;
+      alert('Fehler: ' + msg);
+      return;
+    }
+    mechLimitMm = {x: r.limit_x_mm, y: r.limit_y_mm};
+    $('hoopInfo').innerHTML = `<span>Rahmen (mechanisch)</span><b>${(2 * r.limit_x_mm / 10).toFixed(1)} x ${(2 * r.limit_y_mm / 10).toFixed(1)} cm</b>`;
+    applyHoopSelection();
+  } catch (e) {
+    alert('Fehler: ' + e.message);
+  } finally {
+    homing = false;
+    homeAbortRequested = false;
+    setHomeButton('bereit');
+  }
+};
+
+$('centerBtn').onclick = () => api('/api/center', {method: 'POST'});
+$('gotoFirstBtn').onclick = async () => {
+  const r = await postJson('/api/goto-first', fitBody());
+  alert(`Rahmen steht auf dem ersten Stich: X ${r.x_mm} mm, Y ${r.y_mm} mm `
+      + `(${r.distance_mm} mm von der Mitte).`);
+};
+$('enableBtn').onclick = () => api('/api/enable', {method: 'POST'});
+$('disableBtn').onclick = () => api('/api/disable', {method: 'POST'});
+
+document.querySelectorAll('.jogpad button[data-dx]').forEach(btn => {
+  btn.onclick = () => {
+    const step = parseFloat($('jogStep').value) || 0;
+    postJson('/api/jog', {
+      dx_mm: parseFloat(btn.dataset.dx) * step,
+      dy_mm: parseFloat(btn.dataset.dy) * step,
+    });
+  };
+});
+$('jogCenter').onclick = () => api('/api/center', {method: 'POST'});
+
+// ---------- Konfiguration: Kalibrierung ----------
+async function loadSettings() {
+  const s = await api('/api/settings');
+  $('cfgStepsPerMm').value = s.steps_per_mm;
+  $('cfgBufferAhead').value = s.max_buffer_ahead;
+  if (s.tie_stitches != null) $('cfgTieStitches').value = s.tie_stitches;
+  if (s.homed) {
+    mechLimitMm = {x: s.limit_x_mm, y: s.limit_y_mm};
+    $('hoopInfo').innerHTML = `<span>Rahmen (mechanisch)</span><b>${(2 * s.limit_x_mm / 10).toFixed(1)} x ${(2 * s.limit_y_mm / 10).toFixed(1)} cm</b>`;
+  }
+}
+$('cfgStepsSaveBtn').onclick = async () => {
+  const v = parseFloat($('cfgStepsPerMm').value);
+  if (!(v > 0)) return alert('Ungueltiger Wert');
+  const r = await postJson('/api/settings', {steps_per_mm: v});
+  if (r.needs_rehome) {
+    setMechUnknown();
+    alert('Kalibrierung geaendert - bitte im Tab "Sticken" HOME erneut ausfuehren, bevor du weiter stickst.');
+  }
+};
+$('cfgTieSaveBtn').onclick = async () => {
+  const v = parseInt($('cfgTieStitches').value);
+  if (!(v >= 0)) return alert('Ungueltiger Wert');
+  await postJson('/api/settings', {tie_stitches: v});
+  // Stickdateien bekommen keine zusaetzlichen (siehe _head_ties im Server) -
+  // sonst verschiebt sich die Stichnummer auf der Zeitachse mit.
+  if (hasPattern && !['file', 'saved'].includes(patternSource)) { headTies = v; renderScrub(); }
+};
+$('cfgBufferSaveBtn').onclick = async () => {
+  const v = parseInt($('cfgBufferAhead').value);
+  if (!(v >= 1)) return alert('Ungueltiger Wert');
+  await postJson('/api/settings', {max_buffer_ahead: v});
+};
+
+// ---------- Konfiguration: Sensor-Test ----------
+const SENSOR_LABELS = {
+  X_HOME: 'X links (Home)', X_END: 'X rechts (End)',
+  Y_HOME: 'Y vorne (Home)', Y_END: 'Y hinten (End)', NEEDLE: 'Nadel',
+};
+let sensorPollTimer = null;
+
+function renderSensorTable(values, errorMsg) {
+  if (errorMsg) {
+    $('sensorTable').innerHTML = `<div class="hint" style="color:var(--thread)">${errorMsg}</div>`;
+    return;
+  }
+  $('sensorTable').innerHTML = Object.entries(SENSOR_LABELS).map(([key, label]) => {
+    const raw = values[key];
+    if (raw === undefined) return `<div class="stat"><span>${label}</span><b>-</b></div>`;
+    // HALL_ACTIVE = LOW -> raw 0 heisst "Magnet erkannt"
+    const badge = raw === 0
+      ? '<span class="badge ok">erkannt (0)</span>'
+      : '<span class="badge bad">frei (1)</span>';
+    return `<div class="stat"><span>${label}</span><b>${badge}</b></div>`;
+  }).join('');
+  scheduleLayout();
+}
+
+async function pollSensorsOnce() {
+  // Bewusst kein api()-Aufruf: das wuerde bei jedem Poll-Tick (alle 300ms)
+  // einen alert() ausloesen, falls z.B. gerade nicht verbunden ist.
+  try {
+    const res = await fetch('/api/sensors');
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || `HTTP ${res.status}`);
+    }
+    renderSensorTable(await res.json(), null);
+  } catch (e) {
+    renderSensorTable({}, 'Konnte Sensoren nicht lesen: ' + e.message);
+    $('sensorLiveToggle').checked = false;
+    stopSensorPolling();
+  }
+}
+function stopSensorPolling() {
+  if (sensorPollTimer) { clearInterval(sensorPollTimer); sensorPollTimer = null; }
+}
+$('sensorLiveToggle').onchange = (e) => {
+  stopSensorPolling();
+  if (e.target.checked) {
+    pollSensorsOnce();
+    sensorPollTimer = setInterval(pollSensorsOnce, 300);
+  } else {
+    $('sensorTable').innerHTML = '';
+    scheduleLayout();
+  }
+};
+
+// ---------- Rahmen-Presets ----------
+function renderHoopTable(hoops) {
+  if (!hoops.length) {
+    $('hoopTable').innerHTML = '<div class="hint">Noch keine Presets angelegt.</div>';
+    return;
+  }
+  $('hoopTable').innerHTML = hoops.map(h => `
+    <div class="hoop-row">
+      <span class="name">${h.name}</span>
+      <span class="size">${h.width_cm} x ${h.height_cm} cm${h.corner_radius_cm ? ` · r${h.corner_radius_cm}` : ''}</span>
+      <button class="small" data-del="${h.name}">Loeschen</button>
+    </div>`).join('');
+  $('hoopTable').querySelectorAll('[data-del]').forEach(btn => {
+    btn.onclick = async () => {
+      await api(`/api/hoops/${encodeURIComponent(btn.dataset.del)}`, {method: 'DELETE'});
+      await loadHoops();
+    };
+  });
+}
+
+async function loadHoops() {
+  const r = await api('/api/hoops');
+  renderHoopTable(r.hoops);
+  const sel = $('hoopSelect');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">- mechanisches Maximum -</option>' +
+    r.hoops.map(h => `<option value="${h.name}" data-w="${h.width_cm}" data-h="${h.height_cm}" data-r="${h.corner_radius_cm || 0}">${h.name} (${h.width_cm}x${h.height_cm}cm)</option>`).join('');
+  if (r.hoops.some(h => h.name === prev)) sel.value = prev;
+  scheduleLayout();
+}
+
+$('newHoopAddBtn').onclick = async () => {
+  const name = $('newHoopName').value.trim();
+  const w = parseFloat($('newHoopWidth').value), h = parseFloat($('newHoopHeight').value);
+  if (!name) return alert('Bitte einen Namen eingeben');
+  if (!(w > 0 && h > 0)) return alert('Breite/Hoehe muessen gesetzt sein');
+  await postJson('/api/hoops', {
+    name, width_cm: w, height_cm: h,
+    corner_radius_cm: parseFloat($('newHoopCorner').value) || 0,
+  });
+  $('newHoopName').value = ''; $('newHoopWidth').value = '';
+  $('newHoopHeight').value = ''; $('newHoopCorner').value = '';
+  await loadHoops();
+};
+
+function selectedHoop() {
+  const sel = $('hoopSelect');
+  const opt = sel.options[sel.selectedIndex];
+  if (!opt || !opt.value) return null;
+  return {
+    width_cm: parseFloat(opt.dataset.w),
+    height_cm: parseFloat(opt.dataset.h),
+    corner_radius_cm: parseFloat(opt.dataset.r) || 0,
+  };
+}
+
+// ---------- EIN Groessenmass: explizit > Preset > mechanisches Maximum ----------
+function applyHoopSelection() {
+  const hoop = selectedHoop();
+  if (hoop) {
+    hoopLimitMm = {x: hoop.width_cm * 10 / 2, y: hoop.height_cm * 10 / 2};
+    hoopCornerMm = (hoop.corner_radius_cm || 0) * 10;
+    $('targetWidth').value = hoop.width_cm;
+    $('targetHeight').value = hoop.height_cm;
+  } else if (mechLimitMm) {
+    hoopCornerMm = 0;   // mechanisches Maximum ist ein Rechteck
+    hoopLimitMm = mechLimitMm;
+    $('targetWidth').value = (2 * mechLimitMm.x / 10).toFixed(1);
+    $('targetHeight').value = (2 * mechLimitMm.y / 10).toFixed(1);
+  } else {
+    hoopLimitMm = null;
+    if (!$('targetWidth').value) { $('targetWidth').value = 8; $('targetHeight').value = 8; }
+  }
+  drawPreview();
+  if (hasPattern) refreshPreview();
+}
+$('hoopSelect').onchange = applyHoopSelection;
+
+// ---------- Muster-Tabs ----------
+$('tabFile').onclick = () => {
+  $('tabFile').classList.add('active'); $('tabPng').classList.remove('active');
+  $('panelFile').style.display = ''; $('panelPng').style.display = 'none';
+  scheduleLayout();
+};
+$('tabPng').onclick = () => {
+  $('tabPng').classList.add('active'); $('tabFile').classList.remove('active');
+  $('panelPng').style.display = ''; $('panelFile').style.display = 'none';
+  scheduleLayout();
+};
+
+const PNG_METHOD_HINTS = {
+  fill: 'Flaechenfuellung (Scanline). Gut fuer Logos/Silhouetten mit geschlossenen Farbflaechen.',
+  outline: 'Eine Naht entlang des Umrisses jeder Form. Gut fuer Umriss-/Kontur-Motive.',
+  centerline: 'Folgt der Mittellinie duenner Linien. Gut fuer Tribal-/Ornament-Schwuenge und Schriftzuege.',
+  spiral: 'Fuellt jede zusammenhaengende Form in EINEM Zug: konzentrische Ringe von aussen nach innen, hintereinander weggenaeht. Der Uebergang zwischen zwei Ringen ist nur einen Zeilenabstand lang, also immer fahrbar. Ein Ring mit Loch braucht mit dem Zeilenverfahren 53 Spruenge - mit der Spirale keinen einzigen. Dafuer folgt die Stichrichtung der Form statt einer festen Richtung.',
+  oneline: 'Fuer Zeichnungen aus EINER durchgehenden Linie (Weinglas, Konturportraits). Erkennt Selbstkreuzungen und fuehrt die Linie dort geradeaus weiter, statt sie in vier Stummel zu zerlegen. Verbindet den Rest ueber einen Eulerweg zu einem Zug - dadurch fast keine Spruenge.',
+};
+const PNG_STYLE_HINTS = {
+  single: 'Eine Naht entlang der Linie - so duenn wie der Faden selbst.',
+  triple: 'Dieselbe Bahn dreimal (vor, zurueck, vor). Die Linie wirkt kraeftiger und deckender, wird aber nicht wirklich breiter. Alle Bewegungen bleiben klein - mechanisch am schonendsten.',
+  satin: 'Die Nadel pendelt quer zur Linie und rueckt dabei jeweils ein Stueck vor - das Standardverfahren fuer dicke Schrift und Konturen. Ergibt eine geschlossene, wirklich breite Naht.',
+};
+
+function updatePngMethodHint() {
+  const m = $('pngMethod').value;
+  $('pngMethodInfo').dataset.info = PNG_METHOD_HINTS[m] || '';
+  $('pngMethodInfo').textContent = 'i';
+  // Zeilenabstand steuert bei Flaeche UND Spirale den Abstand der Bahnen.
+  const isArea = (m === 'fill' || m === 'spiral');
+  $('pngDensityRow').style.display = isArea ? '' : 'none';
+  // Richtung und Versatz gibt es nur beim Zeilenverfahren: die Spirale folgt
+  // der Form, dort waere eine feste Richtung sinnlos.
+  $('pngFillAngleRow').style.display = (m === 'fill') ? '' : 'none';
+  $('pngFillOffsetRow').style.display = (m === 'fill') ? '' : 'none';
+  // Stichart und Sprungreihenfolge ergeben nur bei Linien Sinn - eine
+  // Flaechenfuellung ist bereits flaechig, dort steuert der Zeilenabstand.
+  const isLine = !isArea;
+  $('pngOrderRow').style.display = isLine ? '' : 'none';
+  $('pngStyleRow').style.display = isLine ? '' : 'none';
+  $('pngFaithfulRow').style.display = isLine ? '' : 'none';
+  updatePngStyleHint();
+  scheduleLayout();
+}
+
+function updatePngStyleHint() {
+  const isLine = !['fill', 'spiral'].includes($('pngMethod').value);
+  const st = $('pngStyle').value;
+  // Breite und Dichte gibt es nur beim Satinstich - bei den anderen Arten
+  // gibt es nichts zu verbreitern.
+  const satin = isLine && st === 'satin';
+  $('pngWidthRow').style.display = satin ? '' : 'none';
+  $('pngSatinDensityRow').style.display = satin ? '' : 'none';
+  $('pngUnderlayRow').style.display = satin ? '' : 'none';
+  // Die zulaessige Geschwindigkeit gilt fuer JEDE Stichart (bei Einfach und
+  // Dreifach begrenzt die Stichlaenge die groesste Bewegung) - deshalb
+  // immer anzeigen, nicht nur beim Satin.
+  updateSatinSpeedHint();
+  scheduleLayout();
+}
+
+// Die Satinbreite ist unmittelbar durch die Naehgeschwindigkeit begrenzt:
+// jede Pendelbewegung ist etwa so gross wie die Breite und muss zwischen
+// zwei Nadeleinstichen geschafft werden.
+// Immer sichtbar, sobald es eine Stichart gibt: mit welcher Geschwindigkeit
+// laesst sich das, was hier eingestellt ist, ueberhaupt naehen?
+function updateSatinSpeedHint(applied) {
+  const el = $('pngSpeedBadge');
+  const isLine = !['fill', 'spiral'].includes($('pngMethod').value);
+  if (!isLine) { el.style.display = 'none'; widthNotice = null; return; }
+
+  const spmm = parseFloat($('cfgStepsPerMm').value) || 80;
+  const spm = currentSpm();
+  const style = $('pngStyle').value;
+  const stitch = parseFloat($('pngStitch').value) || 1.6;
+
+  // Groesste Einzelbewegung: beim Satin der Pendelschlag, sonst die Stichlaenge
+  const w = parseFloat($('pngLineWidth').value) || 0;
+  const move = (style === 'satin') ? Math.max(w, stitch) : stitch;
+  const maxSpm = move > 0 ? Math.round(6000 * 0.5 / (move * spmm) * 60) : 0;
+  const maxMove = 6000 * (60 / spm) * 0.5 / spmm;
+
+  const limited = applied != null && style === 'satin' && applied + 1e-9 < w;
+  widthNotice = limited ? {applied, requested: w, maxSpm} : null;
+
+  el.style.display = '';
+  el.className = 'speedbadge' + (limited ? ' warn' : '');
+  el.innerHTML = limited
+    ? `Auf <b>${applied.toFixed(1)} mm</b> gedrosselt - bei ${spm}/min sind hoechstens `
+      + `${maxMove.toFixed(1)} mm moeglich. Fuer die vollen ${w.toFixed(1)} mm: `
+      + `hoechstens <b>${maxSpm} Stiche/min</b>.`
+    : `Naehgeschwindigkeit hoechstens <b>${maxSpm} Stiche/min</b>`
+      + `<span style="color:var(--ink-3)"> (groesste Bewegung ${move.toFixed(1)} mm; `
+      + `bei den eingestellten ${spm}/min waeren ${maxMove.toFixed(1)} mm drin)</span>`;
+  renderCritAlert(viewStitchNo());
+}
+
+$('pngMethod').onchange = () => { updatePngMethodHint(); schedulePngReconvert(); };
+$('pngStyle').onchange = () => { updatePngStyleHint(); schedulePngReconvert(); };
+
+function renderPatternStats(r) {
+  // Ehrlich kennzeichnen, was man vor sich hat: die unveraenderte Datei,
+  // eine bearbeitete Datei (mit wie vielen eingefuegten Verbindern), oder ein
+  // selbst erzeugtes Muster.
+  let orig = '';
+  const zeile = (farbe, text) => `<div class="stat" style="grid-column:1/-1;color:${farbe};line-height:1.45">${text}</div>`;
+  const ausDatei = r.source === 'file' || r.source === 'saved';
+  if (ausDatei && !r.edited) {
+    orig = zeile('#6fe3a4', '<b>Exakt wie in der Datei</b> - jeder Stich, jede Position, nichts skaliert');
+  } else if (ausDatei && r.connectors) {
+    orig = zeile('#e2a8ff', `<b>Datei + ${r.connectors} Verbinderstiche</b> - jeder Originalstich an seinem Platz `
+      + '(zu lange ggf. auf ihrer Linie geteilt), Verbinder moeglichst unter spaeter genaehter Naht. '
+      + '"Alles zuruecknehmen" stellt die Datei wieder her.');
+  } else if (ausDatei) {
+    orig = zeile('#f2b45c', '<b>Datei, bearbeitet</b> - "Alles zuruecknehmen" stellt sie exakt wieder her.');
+  }
+  const hinweis = orig + (r.empty_hint
+    ? `<div class="stat" style="grid-column:1/-1;color:#f2b45c;line-height:1.45">${r.empty_hint}</div>`
+    : '');
+  $('patternStats').innerHTML = hinweis +
+    `<div class="stat"><span>Datei</span><b>${r.name}</b></div>` +
+    `<div class="stat"><span>Stiche</span><b>${r.stitch_count}</b></div>` +
+    `<div class="stat"><span>Farben</span><b>${r.color_changes + 1}</b></div>` +
+    `<div class="stat"><span>Groesse</span><b>${(r.width_mm / 10).toFixed(1)} x ${(r.height_mm / 10).toFixed(1)} cm</b></div>`;
+  scheduleLayout();
+}
+
+// resetView nur bei einem WIRKLICH neuen Muster. Beim blossen Neuberechnen
+// (andere Stichart/Breite) bleibt die Ansicht stehen - sonst sprang die
+// Vorschau bei jeder Parameteraenderung aus dem Zoom heraus.
+// ---------- Exakte Stichliste vom Server ----------
+// Der Server schickt ganze Schritte - dieselben Zahlen, die an die Firmware
+// gehen. Umgerechnet wird erst hier, und zwar genau einmal. Frueher kamen
+// Millimeter mit zwei Nachkommastellen: ein Schritt ist 0.0125 mm, die
+// Vorschau zeigte also schon beim Empfang nicht exakt, was genaeht wird.
+const CMD_NAME = {S: 'STITCH', J: 'JUMP', T: 'TRIM', C: 'COLOR_CHANGE', E: 'END'};
+let previewKind = '';      // je Stich: '.' aus der Datei, 'v' Verbinder
+let stepsPerMm = 80;
+
+function setPreviewFrom(r) {
+  if (r.head_ties != null) headTies = r.head_ties;
+  const s = r.stitches;
+  if (!s) { previewPoints = []; previewKind = ''; return; }
+  stepsPerMm = s.spm || 80;
+  const n = s.x.length, inv = 1 / stepsPerMm;
+  const pts = new Array(n);
+  for (let i = 0; i < n; i++) pts[i] = [s.x[i] * inv, s.y[i] * inv, CMD_NAME[s.c[i]] || 'STITCH'];
+  previewPoints = pts;
+  previewKind = s.k || '';
+  invalidatePatternLayer();
+}
+
+function showOverflow(r) {
+  const el = $('hoopWarning');
+  const ueber = (r.overflow_x_mm || 0) > 0 || (r.overflow_y_mm || 0) > 0;
+  const ecke = !!r.corner_overflow;
+  el.style.display = (ueber || ecke) ? '' : 'none';
+  if (ueber) {
+    el.textContent = `Passt nicht in den Rahmen: ${r.overflow_x_mm} mm ueber X, ${r.overflow_y_mm} mm ueber Y. `
+      + 'Es wird nicht verkleinert - Starten ist gesperrt. Groesseren Rahmen einspannen '
+      + (r.resizable ? 'oder oben eine kleinere Groesse waehlen.' : 'oder die Datei in Stickprogramm2 kleiner erzeugen.');
+  } else if (ecke) {
+    el.textContent = 'Das Muster ragt in eine abgerundete Rahmenecke. Starten ist gesperrt.';
+  }
+}
+
+let patternResizable = false;
+let patternSource = 'file';
+
+function applyPatternResult(r, resetView = true) {
+  patternResizable = !!r.resizable;
+  patternSource = r.source || 'file';
+  sizeFieldsFor(r);
+  hasPattern = true;
+  setPreviewFrom(r);
+  naturalWidthMm = r.width_mm;
+  naturalHeightMm = r.height_mm;
+  lastFitScale = r.scale;
+  previewName = r.name || previewName;
+  if (r.limit_x_mm != null && r.limit_y_mm != null) hoopLimitMm = {x: r.limit_x_mm, y: r.limit_y_mm};
+  if (r.corner_radius_mm != null) hoopCornerMm = r.corner_radius_mm;
+  // Ein neues Muster macht jede Markierung gegenstandslos - sie zeigte auf
+  // Stiche, die es so nicht mehr gibt. Dasselbe gilt fuer den Fortschritt:
+  // der gehoerte zum vorherigen Auftrag.
+  selectRegions = [];
+  resetRunState();
+  renderPatternStats(r);
+  $('targetWidth').value = (r.width_mm / 10).toFixed(1);
+  $('targetHeight').value = (r.height_mm / 10).toFixed(1);
+  $('startBtn').disabled = false;
+  $('gotoFirstBtn').disabled = false;
+  $('savePatternBtn').disabled = false;
+  $('optimizeBtn').disabled = !r.resizable;
+  $('routeBtn').disabled = false;
+  $('compareBtn').disabled = false;
+  comparePoints = null;
+  renderRouteResult(null);
+  $('traceCenterBtn').disabled = false;
+  $('dryRunBtn').disabled = false;
+  [0,1,2,3].forEach(i => { $('corner'+i).disabled = false; });
+  $('startBtn').title = 'Faehrt den Rahmen zuerst zum gemessenen Zentrum, dann beginnt der erste Stich.';
+  showOverflow(r);
+  updateEraseState({can_undo: false, erase_steps: 0});
+  syncSimRange();
+  if (resetView) { view.zoom = 1; view.panX = 0; view.panY = 0; }
+  drawPreview();
+  scheduleJumpCheck();
+}
+
+
+$('fileInput').onchange = async () => {
+  const file = $('fileInput').files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const r = await api('/api/pattern', {method: 'POST', body: fd});
+  setRotation(0);   // neues Motiv: ungedreht anfangen (die Spiegelung bleibt wie bisher)
+  applyPatternResult(r);
+  refreshPreview();
+};
+
+$('pngInput').onchange = async () => {
+  const file = $('pngInput').files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const r = await api('/api/png/upload', {method: 'POST', body: fd});
+  setRotation(0);   // neues Bild: ungedreht anfangen
+  pngLoaded = true;
+  $('pngInfo').textContent = `${r.width_px} x ${r.height_px} px geladen - Parameter wirken sofort.`;
+  await convertPng();
+  scheduleLayout();
+};
+
+async function convertPng(isNewImage = false) {
+  return withBusy('Bild wird umgewandelt', () => convertPngInner(isNewImage));
+}
+
+async function convertPngInner(isNewImage) {
+  const r = await postJson('/api/png/convert', {
+    keep_manual: !isNewImage,
+    width_cm: parseFloat($('targetWidth').value) || 8,
+    colors: parseInt($('pngColors').value) || 1,
+    density_mm: parseFloat($('pngDensity').value) || 0.45,
+    stitch_mm: parseFloat($('pngStitch').value) || 1.6,
+    fill_angle_deg: parseFloat($('pngFillAngle').value) || 0,
+    fill_offset_factor: parseFloat($('pngFillOffset').value) || 0,
+    skip_background: $('pngSkipBg').checked,
+    method: $('pngMethod').value,
+    threshold: $('pngThreshold').value === '' ? null : parseInt($('pngThreshold').value),
+    despeckle_mm: parseFloat($('pngDespeckle').value) || 0,
+    optimize_order: $('pngOptimizeOrder').checked,
+    faithful_lines: $('pngFaithful').checked,
+    style: $('pngStyle').value,
+    line_width_mm: parseFloat($('pngLineWidth').value) || 0,
+    satin_density_mm: parseFloat($('pngSatinDensity').value) || 0.4,
+    satin_underlay: $('pngUnderlay').checked,
+    stitches_per_min: currentSpm(),
+  });
+  // Beim blossen Neuberechnen die Ansicht (Zoom/Ausschnitt) behalten
+  applyPatternResult(r, isNewImage);
+  // Der Server begrenzt die Satinbreite auf das mechanisch Machbare -
+  // hier den tatsaechlich angewendeten Wert zurueckmelden.
+  updateSatinSpeedHint(r.style === 'satin' ? r.line_width_mm : null);
+  setConvertStale(false);
+  refreshPreview();
+  if (jumpCheckOn) runJumpCheck();
+}
+$('pngConvertBtn').onclick = () => convertPng(true);
+
+// Ein geaenderter Parameter (z.B. Stichlaenge) muss sich sofort auswirken.
+// Vorher wurden die Felder NUR beim Klick auf "Konvertieren" gelesen: man
+// stellte die Stichlaenge um, sah in der Vorschau aber unveraendert dieselbe
+// Stichzahl - die Vorschau passt ein bestehendes Muster nur neu an, sie
+// erzeugt es nicht neu.
+function setConvertStale(on) {
+  $('pngConvertBtn').classList.toggle('stale', on);
+  $('pngStaleHint').style.display = on ? '' : 'none';
+}
+
+// ---------- Rechenanzeige ----------
+// Warum ueberhaupt: die Umwandlung laeuft im Server, der Browser wartet nur
+// auf die Antwort. Ohne Anzeige ist eine lange Rechnung von einem Absturz
+// nicht zu unterscheiden - genau das war bei One-Line-Art der Fall.
+// Der Server meldet benannte Phasen (/api/progress); die laufende Uhr kommt
+// aus dem Browser, damit sie auch dann weiterlaeuft, wenn eine einzelne
+// Phase lange ohne neue Meldung rechnet.
+let busyPoll = null, busyTick = null, busyStart = 0, busyDepth = 0;
+
+function busyBegin(task) {
+  busyDepth++;
+  if (busyDepth > 1) return;                 // verschachtelte Aufrufe: nur einmal
+  busyStart = performance.now();
+  $('busyTask').textContent = task;
+  $('busyPhase').textContent = 'wird vorbereitet';
+  $('busySlow').hidden = true;
+  $('busyBar').parentElement.classList.add('indeterminate');
+  $('busyBar').style.width = '';
+  $('busyOverlay').hidden = false;
+
+  const zeige = () => {
+    const s = (performance.now() - busyStart) / 1000;
+    $('busyElapsed').textContent = s.toFixed(1).replace('.', ',') + ' s';
+    // Erst ab einer Weile darauf hinweisen, dass es dauern kann - sonst
+    // steht der Hinweis auch bei einer Rechnung, die nach 0.3 s fertig ist.
+    $('busySlow').hidden = s < 6;
+  };
+  zeige();
+  busyTick = setInterval(zeige, 100);
+
+  busyPoll = setInterval(async () => {
+    try {
+      const r = await (await fetch('/api/progress')).json();
+      if (!r.active) return;
+      if (r.task) $('busyTask').textContent = r.task;
+      if (r.phase) $('busyPhase').textContent = r.phase;
+      const bar = $('busyBar');
+      if (r.total > 0) {
+        bar.parentElement.classList.remove('indeterminate');
+        bar.style.width = Math.max(3, Math.round(r.step / r.total * 100)) + '%';
+      } else {
+        bar.parentElement.classList.add('indeterminate');
+        bar.style.width = '';
+      }
+    } catch (e) { /* Anzeige darf die Arbeit nie stoeren */ }
+  }, 250);
+}
+
+function busyEnd() {
+  busyDepth = Math.max(0, busyDepth - 1);
+  if (busyDepth > 0) return;
+  clearInterval(busyPoll); clearInterval(busyTick);
+  busyPoll = busyTick = null;
+  $('busyOverlay').hidden = true;
+}
+
+// Alles, was laenger dauern kann, laeuft hierdurch - inklusive Fehlerfall,
+// sonst bliebe die Anzeige nach einem Fehlschlag stehen.
+async function withBusy(task, fn) {
+  busyBegin(task);
+  try { return await fn(); } finally { busyEnd(); }
+}
+
+let pngParamDebounce = null;
+function schedulePngReconvert() {
+  if (!pngLoaded) return;
+  clearTimeout(pngParamDebounce);
+  pngParamDebounce = setTimeout(() => {
+    // Selbst gezeichnete Linien werden serverseitig uebernommen
+    // (keep_manual), Loeschungen lassen sich dagegen nicht uebertragen -
+    // dann lieber nur anzeigen, dass neu konvertiert werden muesste.
+    if (hasErasures) { setConvertStale(true); return; }
+    convertPng(false);
+  }, 350);
+}
+
+['pngColors', 'pngDensity', 'pngStitch', 'pngThreshold', 'pngDespeckle',
+ 'pngLineWidth', 'pngSatinDensity', 'pngFillAngle', 'pngFillOffset'].forEach(id => {
+  $(id).addEventListener('input', schedulePngReconvert);
+});
+$('pngUnderlay').addEventListener('change', schedulePngReconvert);
+// Breite sofort gegen die Geschwindigkeit spiegeln, noch vor der Umrechnung
+['pngLineWidth', 'pngStitch'].forEach(id =>
+  $(id).addEventListener('input', () => updateSatinSpeedHint()));
+$('cfgSpm').addEventListener('input', () => updateSatinSpeedHint());
+['pngSkipBg', 'pngOptimizeOrder', 'pngFaithful'].forEach(id => {
+  $(id).addEventListener('change', schedulePngReconvert);
+});
+
+// ---------- Musterarchiv ----------
+// Speichert das Muster MIT allen Bearbeitungen als Datei, damit man nicht
+// jedes Mal neu konvertieren und nachbearbeiten muss.
+async function loadSavedList(select) {
+  const r = await api('/api/patterns');
+  const sel = $('savedSelect');
+  const prev = select ?? sel.value;
+  sel.innerHTML = '<option value="">- gespeicherte Muster -</option>'
+    + r.patterns.map(p => `<option value="${p.name}">${p.name} (${p.stitches} Stiche)</option>`).join('');
+  if (r.patterns.some(p => p.name === prev)) sel.value = prev;
+  $('deletePatternBtn').disabled = !sel.value;
+}
+
+// Muster kommen auch von aussen dazu (Export im Stickprogramm mit "im
+// Stickbackend als Muster speichern"). Damit sie ohne Neuladen der Seite in
+// der Liste stehen, wird sie beim Aufklappen neu geholt - schon beim
+// Draufzeigen mit der Maus: ein Neuaufbau WAEHREND des Klicks koennte die
+// gerade aufgehende Liste wieder zuklappen. Per Tastatur (Tab) beim Fokus.
+let savedListZuletzt = 0;
+function savedListAuffrischen() {
+  if (Date.now() - savedListZuletzt < 3000) return;
+  savedListZuletzt = Date.now();
+  loadSavedList().catch(() => {});
+}
+$('savedSelect').addEventListener('pointerenter', savedListAuffrischen);
+$('savedSelect').addEventListener('focus', savedListAuffrischen);
+
+$('savePatternBtn').onclick = async () => {
+  const vorschlag = (previewName || 'Muster') + ' ' + new Date().toLocaleDateString('de-DE');
+  const name = prompt('Unter welchem Namen speichern?', vorschlag);
+  if (!name) return;
+  const r = await postJson('/api/patterns/save', {name});
+  await loadSavedList(r.name);
+};
+
+$('savedSelect').onchange = async () => {
+  const name = $('savedSelect').value;
+  $('deletePatternBtn').disabled = !name;
+  if (!name) return;
+  // Gespeichertes Muster ist ein neues Muster -> Ansicht zuruecksetzen
+  const geladen = await postJson('/api/patterns/load', {name});
+  setRotation(0);
+  applyPatternResult(geladen, true);
+  refreshPreview();
+  if (jumpCheckOn) runJumpCheck();
+};
+
+$('deletePatternBtn').onclick = async () => {
+  const name = $('savedSelect').value;
+  if (!name || !confirm(`Gespeichertes Muster "${name}" loeschen?`)) return;
+  await api(`/api/patterns/${encodeURIComponent(name)}`, {method: 'DELETE'});
+  await loadSavedList('');
+};
+
+// ---------- Rahmen abfahren (Stoff ausrichten) ----------
+const traceStep = () => parseFloat($('traceSpeed').value);
+
+async function traceTo(body, btn) {
+  // Waehrend der Fahrt sperren: ein zweiter Klick wuerde eine zweite
+  // Fahrt anstossen, waehrend die erste noch laeuft.
+  const alle = [...document.querySelectorAll('#corner0,#corner1,#corner2,#corner3,#traceCenterBtn,#gotoFirstBtn')];
+  alle.forEach(b => b.disabled = true);
+  if (btn) btn.classList.add('primary');
+  try {
+    return await postJson('/api/trace', {...fitBody(), step_mm: traceStep(), ...body});
+  } finally {
+    alle.forEach(b => b.disabled = !hasPattern);
+    if (btn) btn.classList.remove('primary');
+  }
+}
+
+$('traceCenterBtn').onclick = (e) => traceTo({mode: 'center'}, e.target);
+[0, 1, 2, 3].forEach(i => {
+  $('corner' + i).onclick = (e) => traceTo({mode: 'corner', index: i}, e.target);
+});
+
+// ---------- Mustermitte auf die aktuelle Position legen ----------
+function showCenterInfo(r) {
+  const el = $('centerInfo');
+  const versetzt = Math.abs(r.offset_x_mm) > 0.01 || Math.abs(r.offset_y_mm) > 0.01;
+  el.style.display = '';
+  el.style.color = versetzt ? 'var(--warn)' : '';
+  el.innerHTML = versetzt
+    ? `Mustermitte um <b>${r.offset_x_mm} / ${r.offset_y_mm} mm</b> versetzt. `
+      + `Nutzbar bleiben <b>${r.usable_x_mm} x ${r.usable_y_mm} mm</b>.`
+    : 'Mustermitte liegt auf der mechanischen Mitte.';
+  $('resetCenterBtn').disabled = !versetzt;
+}
+
+$('setCenterBtn').onclick = async () => {
+  const r = await postJson('/api/set-center', {});
+  showCenterInfo(r);
+  refreshPreview();
+};
+$('resetCenterBtn').onclick = async () => {
+  showCenterInfo(await postJson('/api/set-center', {reset: true}));
+  refreshPreview();
+};
+
+// ---------- Groesse/Ausrichtung -> Vorschau live aktualisieren ----------
+function fitBody() {
+  const body = {mirror_x: $('mirrorX').checked, mirror_y: $('mirrorY').checked, rotation: rotationDeg};
+  const w = parseFloat($('targetWidth').value), h = parseFloat($('targetHeight').value);
+  if (w > 0) body.width_cm = w;
+  if (h > 0 && !$('lockAspect').checked) body.height_cm = h;
+  const hoop = selectedHoop();
+  if (hoop) {
+    body.hoop_width_cm = hoop.width_cm;
+    body.hoop_height_cm = hoop.height_cm;
+    body.hoop_corner_radius_cm = hoop.corner_radius_cm;
+  }
+  return body;
+}
+
+let previewDebounce = null;
+function refreshPreview() {
+  if (!hasPattern) return;
+  clearTimeout(previewDebounce);
+  previewDebounce = setTimeout(async () => {
+    const r = await postJson('/api/pattern/preview', fitBody());
+    setPreviewFrom(r);
+    lastFitScale = r.scale;
+    if (r.limit_x_mm != null && r.limit_y_mm != null) hoopLimitMm = {x: r.limit_x_mm, y: r.limit_y_mm};
+  if (r.corner_radius_mm != null) hoopCornerMm = r.corner_radius_mm;
+    $('targetWidth').value = (r.width_mm / 10).toFixed(1);
+    $('targetHeight').value = (r.height_mm / 10).toFixed(1);
+    renderPatternStats(r);
+    showOverflow(r);
+    updateEraseState(r);
+    drawPreview();
+    scheduleJumpCheck();
+  }, 200);
+}
+// Groesse: seit dem Umbau wird NICHTS mehr skaliert. Eine andere Groesse
+// heisst neu erzeugen - PNG neu konvertieren, SVG neu abtasten. Eine
+// Stickdatei hat ihre Groesse fest; dort sind die Felder nur Anzeige.
+let resizeTimer = null;
+function groesseGeaendert() {
+  if (!hasPattern || !patternResizable) return;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(async () => {
+    if (patternSource === 'png') { await convertPng(false); return; }
+    if (patternSource === 'svg') {
+      const w = parseFloat($('targetWidth').value) * 10;
+      if (!(w > 1)) return;
+      const r = await withBusy('SVG wird neu abgetastet', () =>
+        postJson('/api/svg/resize', {...fitBody(), width_mm: w}));
+      applyPatternResult(r, false);
+    }
+  }, 350);
+}
+$('targetWidth').oninput = () => {
+  if ($('lockAspect').checked && naturalWidthMm > 0) {
+    $('targetHeight').value = (parseFloat($('targetWidth').value) * naturalHeightMm / naturalWidthMm).toFixed(1);
+  }
+  groesseGeaendert();
+};
+$('targetHeight').oninput = () => {
+  // Erzeugt wird immer ueber die Breite - die Hoehe folgt dem Seitenverhaeltnis.
+  if (naturalHeightMm > 0) {
+    $('targetWidth').value = (parseFloat($('targetHeight').value) * naturalWidthMm / naturalHeightMm).toFixed(1);
+  }
+  groesseGeaendert();
+};
+
+function sizeFieldsFor(r) {
+  const fest = !r.resizable;
+  for (const id of ['targetWidth', 'targetHeight']) {
+    $(id).readOnly = fest;
+    $(id).title = fest
+      ? 'Die Groesse steht in der Stickdatei fest. Skalieren wuerde Satinbreiten und Fuelldichten zerstoeren - eine andere Groesse bitte in Stickprogramm2 erzeugen.'
+      : 'Eine andere Groesse erzeugt das Muster neu (nicht strecken) - die Stichlaenge bleibt dadurch richtig.';
+  }
+  $('lockAspect').disabled = fest;
+}
+// Das Original fuer Vorher/Nachher wird mit der Spiegelung geladen - nach
+// dem Umschalten muss es neu geholt werden, sonst liegt es nicht deckungsgleich.
+$('mirrorX').onchange = () => { comparePoints = null; refreshPreview(); };
+$('mirrorY').onchange = () => { comparePoints = null; refreshPreview(); };
+
+// ---------- Drehen in 90-Grad-Schritten ----------
+// rotationDeg zaehlt wie im Server (transform.py): gegen den Uhrzeigersinn in
+// Maschinenkoordinaten. Die Vorschau zeigt X gespiegelt (so, wie es auf dem
+// Stoff landet) - dort ist das IM Uhrzeigersinn. Ist genau EINE Spiegelung an,
+// dreht dieselbe Zahl in der Vorschau andersherum; die Knoepfe gleichen das
+// aus, damit "rechts herum" immer rechts herum aussieht. Gedreht wird nur die
+// Lage, nie die Reihenfolge der Stiche.
+function showRotation() {
+  $('rotInfo').textContent = rotationDeg + '°';
+  $('rotHint').style.display = (rotationDeg === 90 || rotationDeg === 270) ? '' : 'none';
+}
+function setRotation(deg) {
+  const d = Math.round((Number(deg) || 0) / 90) * 90;
+  rotationDeg = ((d % 360) + 360) % 360;
+  showRotation();
+}
+function rotateBy(imUhrzeigersinn) {
+  const einSpiegel = $('mirrorX').checked !== $('mirrorY').checked;
+  setRotation(rotationDeg + 90 * imUhrzeigersinn * (einSpiegel ? -1 : 1));
+  comparePoints = null;
+  refreshPreview();
+}
+$('rotLeftBtn').onclick = () => rotateBy(-1);
+$('rotRightBtn').onclick = () => rotateBy(1);
+
+// Ein Start ist IMMER ein Neuanfang: alles, was zum Verlauf des vorherigen
+// Auftrags gehoert, wird hier zurueckgesetzt. Sonst zeigte die Oberflaeche
+// nach Stop/Neustart noch alten Fortschritt an - unter anderem lief der
+// Countdown zur naechsten kritischen Stelle mit dem alten Stand weiter.
+function resetRunState() {
+  stitchedTrail = [];
+  currentPos = [0, 0];
+  lastDoneCount = 0;
+  lastWarnSeq = 0;
+  $('warnLog').textContent = '';
+  stopScrubPlay();
+  scrubIndex = null;
+  liveDone = 0; scrubIndex = null; renderScrub();
+  renderCritAlert(0, false);
+  drawPreview();
+}
+
+// Vor jedem Start abfragen. Der Naehfusshebel ist der Handgriff, den man am
+// leichtesten vergisst und der am teuersten ist: bleibt er oben, sind die
+// Spannungsscheiben des Oberfadens offen. Der Faden bekommt dann gar keine
+// Spannung und verknotet sich unter dem Stoff zu einem Nest - meist erst
+// nach etlichen Stichen sichtbar, und dann ist das Werkstueck hin.
+const STARTCHECK_KEY = 'startCheckAus';
+
+function startFreigabe() {
+  if (localStorage.getItem(STARTCHECK_KEY) === '1') return true;
+  const ok = confirm(
+    'Kurz vor dem Start pruefen:\n\n'
+    + '  1. Naehfusshebel UNTEN?  (sonst hat der Oberfaden keine Spannung\n'
+    + '     und vernestelt sich unter dem Stoff)\n'
+    + '  2. Ober- und Unterfaden eingefaedelt, Spule voll genug?\n'
+    + '  3. Stoff fest im Rahmen, Transporteur abgedeckt?\n\n'
+    + 'Alles erledigt - jetzt starten?'
+  );
+  return ok;
+}
+
+$('startBtn').onclick = async () => {
+  if (!startFreigabe()) return;
+  resetRunState();
+  lastJobKind = 'pattern';
+  await postJson('/api/start', fitBody());
+};
+
+// ---------- Testquadrat ----------
+async function startTestSquare() {
+  const body = {size_mm: parseFloat($('testSquareSize').value) || 10};
+  const hoop = selectedHoop();
+  if (hoop) { body.hoop_width_cm = hoop.width_cm; body.hoop_height_cm = hoop.height_cm; }
+  stitchedTrail = [];
+  currentPos = [0, 0];
+  lastJobKind = 'testsquare';
+  await postJson('/api/test-square', body);
+}
+$('testSquareBtn').onclick = startTestSquare;
+$('testSquareAgainBtn').onclick = () => { $('testSquareBanner').classList.remove('show'); startTestSquare(); };
+$('testSquareContinueBtn').onclick = () => { $('testSquareBanner').classList.remove('show'); $('startBtn').click(); };
+
+// Ein Knopf fuer Pause und Weiter: pausiert wird angehalten, erneut gedrueckt
+// laeuft es an derselben Stelle weiter - OHNE den Fortschritt zu verwerfen.
+// Zuruecksetzen macht ausschliesslich Stop bzw. ein neuer Start.
+$('pauseBtn').onclick = () => {
+  const paused = (lastState === 'PAUSED_MANUAL' || lastState === 'PAUSED_COLOR');
+  api(paused ? '/api/resume' : '/api/pause', {method: 'POST'});
+};
+$('stopBtn').onclick = async () => {
+  await api('/api/stop', {method: 'POST'});
+  resetRunState();
+};
+$('resumeBtn').onclick = () => api('/api/resume', {method: 'POST'});
+
+// "Weiter" ist gesperrt, solange der Rahmen zur gewaehlten Stelle faehrt
+// (seekBusy) oder dort nicht angekommen ist (resumeBlocked vom Server) -
+// sonst naehte der naechste Nadelstich die Reststrecke in einem Zug.
+let resumeBlocked = '';
+function updateResumeLock() {
+  const paused = (lastState === 'PAUSED_MANUAL' || lastState === 'PAUSED_COLOR');
+  const running = (lastState === 'RUNNING');
+  const gesperrt = paused && (seekBusy || !!resumeBlocked);
+  $('pauseBtn').disabled = !(running || paused) || gesperrt;
+  $('resumeBtn').disabled = gesperrt;
+  $('pauseBtn').title = gesperrt ? (resumeBlocked || 'Rahmen faehrt noch') : '';
+}
+
+function updateTransportButtons(state) {
+  const paused = (state === 'PAUSED_MANUAL' || state === 'PAUSED_COLOR');
+  const running = (state === 'RUNNING');
+  $('pauseBtn').textContent = paused ? 'Weiter' : 'Pause';
+  $('pauseBtn').classList.toggle('primary', paused);
+  updateResumeLock();
+  $('stopBtn').disabled = !(running || paused);
+  // Drehen nur ohne Auftrag: der laufende Auftrag behaelt seine Lage, eine
+  // gedrehte Vorschau zeigte sonst etwas anderes als das, was genaeht wird.
+  $('rotLeftBtn').disabled = $('rotRightBtn').disabled = running || paused;
+  $('startBtn').textContent = (running || paused) ? 'Neu starten' : 'Sticken starten';
+  // Zurueckspulen nur in der Pause - waehrend die Maschine laeuft waere es
+  // wirkungslos, im Leerlauf sinnlos.
+  const warSichtbar = $('seekBar').style.display !== 'none';
+  $('seekBar').style.display = paused ? '' : 'none';
+  if (paused && !warSichtbar) {
+    // Vorbelegt mit dem Stich, bei dem "Weiter" ohnehin fortsetzen wuerde.
+    $('seekInput').value = liveDone + 1;
+    $('seekInfo').textContent = '';
+  }
+  if (paused !== warSichtbar) scheduleLayout();
+  $('dryRunBtn').disabled = running || !hasPattern;
+}
+
+// ---------- Fadenriss: gezielt an eine Stelle und von dort neu ----------
+// Die Nummer zaehlt wie die Stichanzeige (Vernaehstiche eingeschlossen): wer
+// dort "7532" abliest oder auf der Zeitachse die Stelle sucht, an der der
+// Faden aufhoert, gibt genau diese Zahl ein.
+var seekBusy = false;   // var: updateResumeLock() liest es schon vor dieser Zeile
+async function seekTo(ziel) {
+  if (seekBusy) return;            // der Rahmen faehrt noch zur letzten Stelle
+  seekBusy = true;
+  ['seekBackBtn', 'seekGoBtn', 'seekFwdBtn'].forEach(id => { $(id).disabled = true; });
+  updateResumeLock();
+  try {
+    const r = await postJson('/api/rewind', {...ziel, step_mm: 2.0});
+    $('seekInput').value = r.stitch;
+    $('seekInfo').textContent = `Rahmen steht an Stich ${r.stitch} von ${r.total} - `
+      + 'der naechste Nadelstich trifft genau diese Stelle. Faden einfaedeln, dann "Weiter".';
+    // Die Zeitachse folgt wieder dem (neuen) Stand.
+    stopScrubPlay();
+    scrubIndex = null;
+    renderScrub();
+    if (hasPattern) refreshEditState();   // "Aenderungen ab Stich" gilt jetzt ab dem neuen Stand
+    if (r.color_hint) alert(r.color_hint);
+  } catch (e) {
+    // api() hat die Meldung schon angezeigt. Die alte Zeile ("Rahmen steht an
+    // Stich ...") darf nicht stehen bleiben - sie stimmt nicht mehr.
+    $('seekInfo').textContent = e.message || 'Anfahren fehlgeschlagen.';
+  } finally {
+    seekBusy = false;
+    ['seekBackBtn', 'seekGoBtn', 'seekFwdBtn'].forEach(id => { $(id).disabled = false; });
+    updateResumeLock();
+  }
+}
+$('seekBackBtn').onclick = () => seekTo({delta: -1});
+$('seekFwdBtn').onclick = () => seekTo({delta: 1});
+$('seekGoBtn').onclick = () => {
+  const n = parseInt($('seekInput').value);
+  if (!(n >= 1)) return alert('Bitte eine Stichnummer ab 1 eingeben.');
+  seekTo({to_stitch: n});
+};
+$('seekInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('seekGoBtn').click(); });
+
+// ---------- Trockenlauf ----------
+$('dryRunBtn').onclick = async () => {
+  if (!confirm('Der Rahmen faehrt jetzt das ganze Muster ab.\n\n' +
+               'Die Naehmaschine muss dabei AUS sein - es geht nur darum zu sehen, ' +
+               'wo das Motiv landet und ob der Rahmen irgendwo anstoesst.\n\nStarten?')) return;
+  const r = await withBusy('Trockenlauf laeuft', () => postJson('/api/dry-run', {
+    ...fitBody(), step_mm: 4.0, max_points: 200,
+  }));
+  alert(`Trockenlauf beendet - ${r.points} Stuetzpunkte aus ${r.of_stitches} Stichen abgefahren.`);
+};
+$('faultAckBtn').onclick = () => $('faultBanner').classList.remove('show');
+
+// ---------- Unterbrochenen Auftrag wiederaufnehmen ----------
+async function checkPendingJob() {
+  const r = await api('/api/job/pending');
+  if (r.pending) {
+    $('resumeJobMsg').textContent = `Unterbrochener Auftrag "${r.pattern_name}" gefunden (${r.done}/${r.total} Stiche erledigt).`;
+    $('resumeJobBanner').classList.add('show');
+  }
+}
+$('discardJobBtn').onclick = async () => {
+  await api('/api/job/discard', {method: 'POST'});
+  $('resumeJobBanner').classList.remove('show');
+};
+$('resumeJobBtn').onclick = async () => {
+  lastJobKind = 'resume';
+  stitchedTrail = [];
+  await api('/api/job/resume', {method: 'POST'});
+  $('resumeJobBanner').classList.remove('show');
+};
+
+// ---------- Zeichenflaeche ----------
+const canvas = $('preview');
+let baseScale = 1;
+
+// Das Bitmap wird exakt auf die tatsaechliche Anzeigegroesse gesetzt (mal
+// Geraeteaufloesung). Nur so bleibt das Muster beim Vergroessern der
+// Arbeitsflaeche unverzerrt: waere das Bitmap fest und die CSS-Box
+// beliebig geformt, wuerde der Browser das fertige Bild in die Box
+// quetschen - genau die Verzerrung, die es frueher gab.
+function resizeCanvas() {
+  const wrap = canvas.parentElement;
+  const w = Math.max(1, Math.round(wrap.clientWidth));
+  const h = Math.max(1, Math.round(wrap.clientHeight));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const bw = Math.round(w * dpr), bh = Math.round(h * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  drawPreview();
+}
+// Referenz festhalten: ein ResizeObserver ohne Referenz kann eingesammelt
+// werden und meldet dann keine spaeteren Groessenaenderungen mehr - genau
+// das hatte hier zu einem veralteten, nicht mehr passenden Bitmap gefuehrt.
+const canvasResizeObserver = new ResizeObserver(() => resizeCanvas());
+canvasResizeObserver.observe(canvas.parentElement);
+
+function computeBaseScale() {
+  const padPx = 18 * (canvas.width / Math.max(1, canvas.parentElement.clientWidth));
+  let halfX = 60, halfY = 60;
+  if (view.fit === 'hoop' && hoopLimitMm) {
+    halfX = hoopLimitMm.x; halfY = hoopLimitMm.y;
+  } else if (previewPoints.length) {
+    const e = patternHalfExtent();
+    halfX = e.x * 1.06; halfY = e.y * 1.06;
+  } else if (hoopLimitMm) {
+    halfX = hoopLimitMm.x; halfY = hoopLimitMm.y;
+  }
+  // EIN gemeinsamer Faktor fuer beide Achsen -> nie verzerrt.
+  baseScale = Math.min(
+    (canvas.width / 2 - padPx) / Math.max(1, halfX),
+    (canvas.height / 2 - padPx) / Math.max(1, halfY),
+  );
+}
+
+// Die Maschine stickt links/rechts vertauscht gegenueber der Datei. Die
+// Vorschau zeigt, was auf dem Stoff landet: X wird beim Zeichnen gespiegelt.
+// Nur die Anzeige - Stichliste und Maschinenbefehle bleiben unveraendert.
+// Alle Umrechnungen Muster <-> Bildschirm laufen ueber VORSCHAU_X.
+const VORSCHAU_X = -1;
+
+function toPx(x_mm, y_mm) {
+  const scale = baseScale * view.zoom;
+  return [canvas.width / 2 + view.panX + VORSCHAU_X * x_mm * scale, canvas.height / 2 + view.panY - y_mm * scale];
+}
+function toMm(px, py) {
+  const scale = baseScale * view.zoom;
+  return [VORSCHAU_X * (px - canvas.width / 2 - view.panX) / scale, -(py - canvas.height / 2 - view.panY) / scale];
+}
+
+// ================= Stichbild-Zeichner =================
+// Neu geschrieben. Was vorher schiefging:
+//  * Mindestbreite 1,1 px: bei kleinem Massstab wurde jeder 0,4-mm-Faden zu
+//    einer deckenden Linie, 20.000 Stiche mit 0,4 mm Median zu einem Klumpen.
+//    Jetzt: echte Fadenstaerke; unter einem Pixel TEILDECKUNG (Transparenz)
+//    statt Verbreiterung - so bleibt sichtbar, wie dicht das Muster ist.
+//  * Jede Mausbewegung hat alle Stiche neu gezeichnet. Jetzt liegt das fertige
+//    Muster in einer Zwischenebene; Werkzeuge und Markierungen kommen darueber.
+//  * Fortschritt wurde als zweite Linie ueber das Muster gelegt. Jetzt faerbt
+//    der Zeichner die genaehten Stiche selbst ein.
+const THREAD_MM = 0.4;
+// Je Farbblock (Farbwechsel im Muster) eine Garnfarbe: [Kante, Mitte]
+const THREAD_COLORS = [['#3f63b8', '#8fb0ff'], ['#b87a2e', '#f2c27a'], ['#3a9a5c', '#8fe0ad'],
+                       ['#a04bc2', '#e2a8ff'], ['#c2544a', '#ffb0a6'], ['#3a8fa8', '#9fe2f5']];
+const SEWN_COLOR = ['#1f9a58', '#7ee2a0'];
+const AHEAD_COLOR = ['#2f7a55', '#5fb886'];
+// Deutlich anders als jede Garnfarbe (Lila war fast gleich der 4. Farbe).
+const CONNECTOR_COLOR = ['#e0409a', '#ffa3d4'];
+
+let patternLayer = null;          // fertig gezeichnetes Muster
+let patternLayerKey = '';
+let patternLayerPan = [0, 0];     // Verschiebung, mit der die Ebene gezeichnet wurde
+let patternExtent = null;         // halbe Ausdehnung in mm, fuer "Ansicht: Muster"
+let dataVersion = 0;
+let showConnectors = true;
+let comparePoints = null;         // Original fuer Vorher/Nachher
+let comparing = false;
+let eventIndexCache = null;       // Vorschau-Index -> Anzahl Nadelereignisse davor
+let panSettleTimer = null;
+
+function invalidatePatternLayer() {
+  dataVersion++;
+  patternExtent = null;
+  eventIndexCache = null;
+}
+
+function patternHalfExtent() {
+  if (patternExtent) return patternExtent;
+  let hx = 1, hy = 1;
+  for (const [x, y, c] of previewPoints) {
+    if (c === 'COLOR_CHANGE' || c === 'TRIM' || c === 'END') continue;
+    if (Math.abs(x) > hx) hx = Math.abs(x);
+    if (Math.abs(y) > hy) hy = Math.abs(y);
+  }
+  return (patternExtent = {x: hx, y: hy});
+}
+
+// Der Feeder zaehlt Nadelereignisse (STITCH und JUMP), die Vorschau zaehlt
+// Eintraege (dazu kommen TRIM und Farbwechsel). Fuer die Faerbung muss der
+// n-te Nadelstich auf den richtigen Eintrag zeigen.
+function previewIndexForDone(done) {
+  if (done <= 0) return 0;
+  if (!eventIndexCache) {
+    eventIndexCache = [];
+    for (let i = 0; i < previewPoints.length; i++) {
+      const c = previewPoints[i][2];
+      if (c === 'STITCH' || c === 'JUMP') eventIndexCache.push(i + 1);
+    }
+  }
+  return eventIndexCache[Math.min(done, eventIndexCache.length) - 1] || previewPoints.length;
+}
+
+// Zwei Zaehlungen, sauber getrennt: die Zeitachse (scrubIndex) zaehlt
+// Vorschau-EINTRAEGE, die Stichanzeige (liveDone) zaehlt Nadelereignisse samt
+// der Vernaehstiche vor dem Muster. Frueher wurden beide gemischt - die
+// Zeitachse zeigte dann eine um Vernaehstiche und Farbwechsel verschobene
+// Nummer, und "Weiter ab Stich" haette an der falschen Stelle angesetzt.
+function needlesBefore(idx) {      // Nadelereignisse in previewPoints[0..idx)
+  previewIndexForDone(1);          // baut eventIndexCache auf
+  let lo = 0, hi = eventIndexCache.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (eventIndexCache[mid] <= idx) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+function stitchNoAt(idx) { return headTies + needlesBefore(idx); }
+function stitchTotal() {
+  // Ohne Vorschau (etwa nach einem Server-Neustart mitten im Auftrag) gilt die
+  // Zahl des Feeders - sonst stuende dort "/ 0".
+  return previewPoints.length ? needlesBefore(previewPoints.length) + 2 * headTies : liveTotal;
+}
+function liveEntry() { return previewIndexForDone(liveDone - headTies); }
+
+function renderPatternLayer(points, kinds, doneIdx, lookIdx) {
+  const w = canvas.width, h = canvas.height;
+  if (!patternLayer) patternLayer = document.createElement('canvas');
+  if (patternLayer.width !== w || patternLayer.height !== h) {
+    patternLayer.width = w; patternLayer.height = h;
+  }
+  const ctx = patternLayer.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  if (points.length < 2) return;
+
+  const s = baseScale * view.zoom;
+  const ox = w / 2 + view.panX, oy = h / 2 + view.panY;
+  const threadPx = THREAD_MM * s;
+  const rand = Math.max(4, threadPx * 2);
+
+  // Ein Pfad je Stil - dadurch nur eine Handvoll stroke()-Aufrufe, egal wie
+  // viele Stiche. Das ist der Unterschied zwischen fluessig und zaeh.
+  const jumps = new Path2D(), conn = new Path2D(), sewn = new Path2D(), ahead = new Path2D();
+  const todo = THREAD_COLORS.map(() => new Path2D());
+  let px = 0, py = 0, hatPrev = false, block = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i], c = p[2];
+    if (c === 'COLOR_CHANGE') { block++; continue; }
+    if (c === 'TRIM' || c === 'END') continue;   // keine eigene Bewegung
+    const nx = ox + VORSCHAU_X * p[0] * s, ny = oy - p[1] * s;
+    if (hatPrev) {
+      // Ausserhalb des Sichtbereichs nichts zeichnen (beim Heranzoomen der
+      // groesste Gewinn)
+      const aussen = (px < -rand && nx < -rand) || (px > w + rand && nx > w + rand)
+                  || (py < -rand && ny < -rand) || (py > h + rand && ny > h + rand);
+      if (!aussen) {
+        let ziel;
+        if (c === 'JUMP') ziel = jumps;
+        else if (i < doneIdx) ziel = sewn;
+        else if (i < lookIdx) ziel = ahead;
+        else if (showConnectors && kinds && kinds[i] === 'v') ziel = conn;
+        else ziel = todo[block % todo.length];
+        ziel.moveTo(px, py); ziel.lineTo(nx, ny);
+      }
+    }
+    px = nx; py = ny; hatPrev = true;
+  }
+
+  // Spruenge: duenn gestrichelt - bei dieser Maschine wird ein Sprung zwar
+  // genaeht, er ist aber kein Teil des Motivs.
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#8b94a8aa';
+  ctx.stroke(jumps);
+  ctx.setLineDash([]);
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const faden = (pfad, [kante, mitte]) => {
+    if (threadPx >= 2.4) {
+      // Genug Platz fuer eine Kordel: dunkle Kante, helle Mitte
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = threadPx; ctx.strokeStyle = kante; ctx.stroke(pfad);
+      ctx.lineWidth = threadPx * 0.45; ctx.strokeStyle = mitte; ctx.stroke(pfad);
+    } else if (threadPx >= 1) {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = threadPx; ctx.strokeStyle = mitte; ctx.stroke(pfad);
+    } else {
+      // Duenner als ein Pixel: nicht verbreitern, sondern anteilig decken
+      ctx.globalAlpha = Math.max(0.18, threadPx);
+      ctx.lineWidth = 1; ctx.strokeStyle = mitte; ctx.stroke(pfad);
+    }
+  };
+  todo.forEach((pfad, k) => faden(pfad, THREAD_COLORS[k]));
+  faden(ahead, AHEAD_COLOR);
+  faden(sewn, SEWN_COLOR);
+  faden(conn, CONNECTOR_COLOR);
+  ctx.globalAlpha = 1;
+
+  // Nadeleinstiche erst, wenn man sie auch unterscheiden kann
+  if (s >= 9) {
+    const r = Math.min(2.2, Math.max(0.9, threadPx * 0.28));
+    const punkte = new Path2D();
+    for (const p of points) {
+      if (p[2] !== 'STITCH') continue;
+      const nx = ox + VORSCHAU_X * p[0] * s, ny = oy - p[1] * s;
+      if (nx < -4 || nx > w + 4 || ny < -4 || ny > h + 4) continue;
+      punkte.moveTo(nx + r, ny); punkte.arc(nx, ny, r, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = '#0b0e14cc';
+    ctx.fill(punkte);
+  }
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  patternLayerPan = [view.panX, view.panY];
+}
+
+function drawCompareBadge(ctx) {
+  const k = canvas.width / Math.max(1, canvas.parentElement.clientWidth);
+  ctx.save();
+  ctx.font = `600 ${Math.round(13 * k)}px system-ui, sans-serif`;
+  const text = 'ORIGINAL - so steht es in der Datei';
+  const tw = ctx.measureText(text).width, pad = 10 * k;
+  ctx.fillStyle = '#241a0dd9';
+  ctx.fillRect(canvas.width / 2 - tw / 2 - pad, 12 * k, tw + 2 * pad, 26 * k);
+  ctx.fillStyle = '#f2b45c';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2 - tw / 2, 25 * k);
+  ctx.restore();
+}
+
+function drawPattern(ctx) {
+  const punkte = (comparing && comparePoints) ? comparePoints : previewPoints;
+  const arten = (comparing && comparePoints) ? '' : previewKind;
+  const doneIdx = comparing ? 0 : liveEntry();
+  const look = comparing ? 0 : viewIndex();
+  const lookIdx = (scrubIndex !== null && look > doneIdx) ? look : doneIdx;
+
+  // Alles ausser der Verschiebung bestimmt, ob neu gezeichnet werden muss.
+  const key = [dataVersion, canvas.width, canvas.height, baseScale, view.zoom,
+               doneIdx, lookIdx, showConnectors, comparing, comparePoints ? comparePoints.length : 0].join('|');
+  const panGeaendert = view.panX !== patternLayerPan[0] || view.panY !== patternLayerPan[1];
+
+  if (key !== patternLayerKey || !patternLayer) {
+    renderPatternLayer(punkte, arten, doneIdx, lookIdx);
+    patternLayerKey = key;
+  } else if (panGeaendert) {
+    if (dragging) {
+      // Waehrend des Ziehens nur die fertige Ebene versetzen - 27.000 Stiche
+      // bei jeder Mausbewegung neu zu zeichnen macht das Ziehen zaeh. Erst
+      // wenn die Hand kurz stillhaelt, wird sauber neu gezeichnet.
+      ctx.drawImage(patternLayer, view.panX - patternLayerPan[0], view.panY - patternLayerPan[1]);
+      clearTimeout(panSettleTimer);
+      panSettleTimer = setTimeout(() => { patternLayerKey = ''; drawPreview(); }, 120);
+      return;
+    }
+    renderPatternLayer(punkte, arten, doneIdx, lookIdx);
+    patternLayerKey = key;
+  }
+  ctx.drawImage(patternLayer, 0, 0);
+}
+
+function drawPolyline(ctx, points, opts) {
+  ctx.strokeStyle = opts.color;
+  ctx.lineWidth = opts.width || 1;
+  ctx.setLineDash(opts.dash || []);
+  ctx.beginPath();
+  let started = false;
+  for (const [x, y, cmd] of points) {
+    const [px, py] = toPx(x, y);
+    if (!started || cmd === 'COLOR_CHANGE' || cmd === 'TRIM') { ctx.moveTo(px, py); started = true; }
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+
+
+const GRID_STEPS_MM = [1, 2, 5, 10, 20, 50, 100, 250, 500];
+
+function drawGrid(ctx) {
+  const pxPerMm = baseScale * view.zoom;
+  if (!(pxPerMm > 0)) return;
+  const minStep = 26 * (canvas.width / Math.max(1, canvas.parentElement.clientWidth));
+  const minor = GRID_STEPS_MM.find(s => s * pxPerMm >= minStep) || GRID_STEPS_MM[GRID_STEPS_MM.length - 1];
+  const [ax, ay] = toMm(0, 0);
+  const [bx, by] = toMm(canvas.width, canvas.height);
+  const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
+  const minY = Math.min(ay, by), maxY = Math.max(ay, by);
+
+  ctx.lineWidth = 1;
+  ctx.setLineDash([]);
+  for (let mm = Math.ceil(minX / minor) * minor; mm <= maxX; mm += minor) {
+    const [px] = toPx(mm, 0);
+    ctx.strokeStyle = (Math.round(mm / minor) % 5 === 0) ? '#ffffff12' : '#ffffff08';
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, canvas.height); ctx.stroke();
+  }
+  for (let mm = Math.ceil(minY / minor) * minor; mm <= maxY; mm += minor) {
+    const [, py] = toPx(0, mm);
+    ctx.strokeStyle = (Math.round(mm / minor) % 5 === 0) ? '#ffffff12' : '#ffffff08';
+    ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(canvas.width, py); ctx.stroke();
+  }
+
+  const [zx, zy] = toPx(0, 0);
+  ctx.strokeStyle = '#ffffff20';
+  ctx.beginPath();
+  ctx.moveTo(zx, 0); ctx.lineTo(zx, canvas.height);
+  ctx.moveTo(0, zy); ctx.lineTo(canvas.width, zy);
+  ctx.stroke();
+}
+
+function drawHoop(ctx) {
+  if (!hoopLimitMm) return;
+  const [x0, y0] = toPx(-hoopLimitMm.x, hoopLimitMm.y);
+  const [x1, y1] = toPx(hoopLimitMm.x, -hoopLimitMm.y);
+  const w = x1 - x0, h = y1 - y0;
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#46536e';
+  ctx.lineWidth = 1.5;
+  // Abgerundete Ecken so zeichnen, wie der Rahmen wirklich aussieht - sonst
+  // wuerde die Vorschau mehr Platz vorgaukeln, als tatsaechlich da ist.
+  const r = hoopCornerMm > 0 ? hoopCornerMm * baseScale * view.zoom : 0;
+  ctx.beginPath();
+  if (r > 1) ctx.roundRect(x0, y0, w, h, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  else ctx.rect(x0, y0, w, h);
+  ctx.stroke();
+
+  const t = Math.min(20, Math.abs(w) / 6, Math.abs(h) / 6);
+  ctx.strokeStyle = '#6d7c9c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+    ctx.moveTo(cx, cy + sy * t); ctx.lineTo(cx, cy); ctx.lineTo(cx + sx * t, cy);
+  }
+  ctx.stroke();
+}
+
+// Kritische Bewegungen hervorheben: die Strecke selbst plus ein Ring am
+// Zielpunkt, damit man sie auch bei dichtem Muster findet.
+function drawCritical(ctx) {
+  if (!jumpCheckOn || !criticalJumps.length) return;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#ff9d3d';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  for (const j of criticalJumps) {
+    const a = toPx(j.from[0], j.from[1]);
+    const b = toPx(j.to[0], j.to[1]);
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#ffb870';
+  ctx.lineWidth = 1.6;
+  for (const j of criticalJumps) {
+    const b = toPx(j.to[0], j.to[1]);
+    ctx.beginPath(); ctx.arc(b[0], b[1], 7, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // Die gerade untersuchte Stelle deutlich herausheben - sonst findet man
+  // sie im dichten Muster nicht wieder.
+  if (inspectIndex !== null && criticalJumps[inspectIndex]) {
+    const j = criticalJumps[inspectIndex];
+    const a = toPx(j.from[0], j.from[1]), b = toPx(j.to[0], j.to[1]);
+    ctx.strokeStyle = '#fff1dd';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.fillStyle = '#ff9d3d';
+    for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, Math.PI * 2); ctx.fill(); }
+    ctx.strokeStyle = '#ff9d3d';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.arc(a[0], a[1], 16, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function drawDraft(ctx) {
+  if (!eraseDraft || eraseDraft.points.length < 2) return;
+  const pts = eraseDraft.points.map(([x, y]) => toPx(x, y));
+
+  // Zeichenwerkzeuge: die entstehende Naht direkt so anzeigen, wie sie
+  // spaeter aussieht - durchgezogen, nicht als Auswahlrahmen.
+  if (DRAW_TOOLS.includes(eraseDraft.shape)) {
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#7ee2a0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+    ctx.stroke();
+    ctx.fillStyle = '#7ee2a0';
+    for (const p of [pts[0], pts[pts.length - 1]]) {
+      ctx.beginPath(); ctx.arc(p[0], p[1], 3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Markieren nimmt dieselben Formen, aber die Farbe der Auswahl - sonst
+  // sieht es aus wie ein Loeschvorgang.
+  const auswahl = SELECT_TOOLS.includes(eraseDraft.shape);
+  const form = SELECT_SHAPE[eraseDraft.shape] || eraseDraft.shape;
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.lineDashOffset = -antsOffset;
+  ctx.strokeStyle = auswahl ? '#f2b45c' : '#ff8a7e';
+  ctx.fillStyle = auswahl ? '#f2b45c26' : '#ff5d4e26';
+  ctx.beginPath();
+  if (form === 'rect') {
+    const [a, b] = pts;
+    ctx.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+  } else if (form === 'circle') {
+    const [c, e] = pts;
+    ctx.arc(c[0], c[1], Math.hypot(e[0] - c[0], e[1] - c[1]), 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- Markierung ----------
+// Der Punkt-drin-Test laeuft bewusst im Browser: die Vorschaupunkte liegen
+// hier schon in genau den Millimetern vor, in denen der Bereich aufgezogen
+// wurde (1:1 zu fit_pattern). Ein Server-Umweg wuerde bei jedem Ziehen eine
+// Anfrage kosten, ohne ein anderes Ergebnis zu liefern.
+function pointInRegion(x, y, region) {
+  const p = region.points;
+  if (region.shape === 'rect') {
+    const [a, b] = p;
+    return x >= Math.min(a[0], b[0]) && x <= Math.max(a[0], b[0])
+        && y >= Math.min(a[1], b[1]) && y <= Math.max(a[1], b[1]);
+  }
+  if (region.shape === 'circle') {
+    const [c, e] = p;
+    return Math.hypot(x - c[0], y - c[1]) <= Math.hypot(e[0] - c[0], e[1] - c[1]);
+  }
+  let drin = false;                      // Strahlensatz-Test (ray casting)
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, yi] = p[i], [xj, yj] = p[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) drin = !drin;
+  }
+  return drin;
+}
+
+function isSelected(x, y) {
+  for (const r of selectRegions) if (pointInRegion(x, y, r)) return true;
+  return false;
+}
+
+function selectionCount() {
+  if (!selectRegions.length) return 0;
+  let n = 0;
+  for (const [x, y, cmd] of previewPoints) {
+    if (cmd !== 'COLOR_CHANGE' && cmd !== 'TRIM' && isSelected(x, y)) n++;
+  }
+  return n;
+}
+
+function updateSelectionBar() {
+  const n = selectRegions.length ? selectionCount() : 0;
+  $('selectionBar').style.display = selectRegions.length ? '' : 'none';
+  $('selectionCount').textContent = `${n} Stich${n === 1 ? '' : 'e'} markiert`;
+  $('selectionApplyBtn').disabled = !n || !editable;
+  $('restyleBtn').disabled = !hasPattern || !editable;
+}
+
+function clearSelection() {
+  selectRegions = [];
+  updateSelectionBar();
+  drawPreview();
+}
+
+// Markierte Naht in Bernstein ueberzeichnen. Bewusst UEBER dem Muster und
+// dicker: nur so ist auf einen Blick klar, was der naechste Knopf trifft.
+function drawSelection(ctx) {
+  if (!selectRegions.length) return;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#f2b45c';
+  ctx.lineWidth = Math.max(2, Math.min(THREAD_MM * baseScale * view.zoom * 1.6, 16));
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  let prev = null, prevIn = false;
+  for (const [x, y, cmd] of previewPoints) {
+    if (cmd === 'COLOR_CHANGE' || cmd === 'TRIM') { prev = null; continue; }
+    const drin = isSelected(x, y);
+    const cur = toPx(x, y);
+    if (prev && prevIn && drin && cmd !== 'JUMP') { ctx.moveTo(prev[0], prev[1]); ctx.lineTo(cur[0], cur[1]); }
+    prev = cur; prevIn = drin;
+  }
+  ctx.stroke();
+
+  // Die Bereichsgrenzen selbst blass mitzeichnen - sonst weiss man nach dem
+  // Loslassen nicht mehr, wo man ueberhaupt markiert hat.
+  ctx.strokeStyle = '#f2b45c66';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 4]);
+  for (const r of selectRegions) {
+    const pts = r.points.map(([x, y]) => toPx(x, y));
+    ctx.beginPath();
+    if (r.shape === 'rect') {
+      const [a, b] = pts;
+      ctx.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    } else if (r.shape === 'circle') {
+      const [c, e] = pts;
+      ctx.arc(c[0], c[1], Math.hypot(e[0] - c[0], e[1] - c[1]), 0, Math.PI * 2);
+    } else {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+      ctx.closePath();
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPreview() {
+  const ctx = canvas.getContext('2d');
+  computeBaseScale();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (!cameraOn) drawGrid(ctx);
+  drawHoop(ctx);
+
+
+  // Fortschritt und Vorausschau faerbt der Zeichner selbst ein - vorher lag
+  // dafuer eine zweite Linie ueber dem Muster, die es teilweise verdeckt hat.
+  drawPattern(ctx);
+  drawSelection(ctx);
+  drawCritical(ctx);
+  if (comparing) drawCompareBadge(ctx);
+
+  // Blickpunkt beim Vorausschauen - zusaetzlich zur echten Position,
+  // nicht an ihrer Stelle.
+  if (scrubIndex !== null) {
+    const p = previewPoints[Math.max(0, scrubIndex - 1)];
+    const [sx, sy] = p ? toPx(p[0], p[1]) : toPx(0, 0);
+    ctx.strokeStyle = '#7ee2a0';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  if (currentPos) {
+    const [px, py] = toPx(currentPos[0], currentPos[1]);
+    ctx.fillStyle = '#ff5d4e';
+    ctx.shadowColor = '#ff5d4e'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  drawDraft(ctx);
+  if (cameraOn) updateCamTransform();
+}
+
+// ---------- Zoom / Pan / Zeigerposition ----------
+function cssPerBitmap() { return canvas.parentElement.clientWidth / Math.max(1, canvas.width); }
+
+function eventBitmapXY(e) {
+  const rect = canvas.getBoundingClientRect();
+  const f = canvas.width / rect.width;
+  return [(e.clientX - rect.left) * f, (e.clientY - rect.top) * f];
+}
+function canvasMm(e) { const [x, y] = eventBitmapXY(e); return toMm(x, y); }
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const [mx, my] = eventBitmapXY(e);
+  if (camAligning) {
+    camCalib.scale = Math.max(0.05, camCalib.scale * (e.deltaY < 0 ? 1.05 : 1 / 1.05));
+    saveCamCalib(); drawPreview();
+    return;
+  }
+  const [mxMm, myMm] = toMm(mx, my);
+  view.zoom = Math.min(14, Math.max(0.25, view.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  const [pxAfter, pyAfter] = toPx(mxMm, myMm);
+  view.panX += mx - pxAfter;
+  view.panY += my - pyAfter;
+  drawPreview();
+}, {passive: false});
+
+let dragging = false, dragLast = null;
+
+canvas.addEventListener('mousedown', (e) => {
+  if (eraseTool === 'inspect' && !camAligning) {
+    e.preventDefault();
+    const [mx, my] = canvasMm(e);
+    const i = pickJumpAt(mx, my);
+    if (i !== null) showInspect(i);
+    return;
+  }
+  if (eraseTool && !camAligning) {
+    e.preventDefault();
+    const [mx, my] = canvasMm(e);
+    // lasso und draw sammeln laufend Punkte, rect/circle/line nur Anfang+Ende
+    const freehand = isFreehand(eraseTool);
+    eraseDraft = {shape: eraseTool, points: freehand ? [[mx, my]] : [[mx, my], [mx, my]]};
+    if (!DRAW_TOOLS.includes(eraseTool)) startAnts();
+    return;
+  }
+  dragging = true;
+  dragLast = [e.clientX, e.clientY];
+});
+
+window.addEventListener('mouseup', async (e) => {
+  if (dragging && camAligning) saveCamCalib();
+  dragging = false;
+  if (eraseDraft) {
+    const draft = eraseDraft;
+    // Endpunkt aus dem mouseup selbst: so zaehlt auch ein Loslassen
+    // ausserhalb der Zeichenflaeche noch richtig.
+    const [mx, my] = canvasMm(e);
+    if (isFreehand(draft.shape)) draft.points.push([mx, my]);
+    else draft.points[1] = [mx, my];
+    eraseDraft = null;
+    stopAnts();
+    drawPreview();
+    await commitDraft(draft);
+  }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  const [mx, my] = eventBitmapXY(e);
+  const [mxMm, myMm] = toMm(mx, my);
+  $('hoverReadout').textContent = `X ${(mxMm / 10).toFixed(2)} · Y ${(myMm / 10).toFixed(2)} cm`;
+
+  if (eraseDraft) {
+    if (isFreehand(eraseDraft.shape)) {
+      const last = eraseDraft.points[eraseDraft.points.length - 1];
+      // Nur echte Bewegung aufzeichnen, sonst sammeln sich hunderte
+      // deckungsgleiche Punkte an.
+      const minStepMm = 1.5 / (baseScale * view.zoom);
+      if (Math.hypot(mxMm - last[0], myMm - last[1]) >= minStepMm && eraseDraft.points.length < 600) {
+        eraseDraft.points.push([mxMm, myMm]);
+      }
+    } else {
+      eraseDraft.points[1] = [mxMm, myMm];
+    }
+    drawPreview();
+    return;
+  }
+
+  if (dragging) {
+    const f = canvas.width / canvas.getBoundingClientRect().width;
+    const dx = (e.clientX - dragLast[0]) * f, dy = (e.clientY - dragLast[1]) * f;
+    if (camAligning) {
+      const s = baseScale * view.zoom;
+      camCalib.offsetXmm += dx / s;
+      camCalib.offsetYmm -= dy / s;
+    } else {
+      view.panX += dx; view.panY += dy;
+    }
+    dragLast = [e.clientX, e.clientY];
+    drawPreview();
+  }
+});
+
+canvas.addEventListener('dblclick', () => {
+  if (eraseTool) return;
+  if (camAligning) { resetCamCalib(); return; }
+  view.zoom = 1; view.panX = 0; view.panY = 0;
+  drawPreview();
+});
+
+// ---------- Radierer ----------
+function startAnts() {
+  if (antsTimer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  antsTimer = setInterval(() => { antsOffset = (antsOffset + 1) % 10; drawPreview(); }, 60);
+}
+function stopAnts() { if (antsTimer) { clearInterval(antsTimer); antsTimer = null; } }
+
+const TOOL_LABEL = {
+  rect: 'Rechteck loeschen', circle: 'Kreis loeschen', lasso: 'Frei loeschen',
+  line: 'Gerade Linie', draw: 'Freihandlinie',
+  selrect: 'Rechteck markieren', selcircle: 'Kreis markieren', sellasso: 'Frei markieren',
+  inspect: 'Sprung untersuchen',
+};
+const MAX_INSPECT_JUMPS = 30;   // darueber ist Einzelbetrachtung sinnlos
+let inspectIndex = null;        // welcher Sprung gerade untersucht wird
+
+function setEraseTool(tool) {
+  eraseTool = (eraseTool === tool) ? null : tool;
+  document.querySelectorAll('.tool[data-tool]').forEach(b => {
+    const on = b.dataset.tool === eraseTool;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  canvas.classList.toggle('erasing', !!eraseTool);
+  $('toolHint').textContent = eraseTool ? TOOL_LABEL[eraseTool] : (camAligning ? 'Kamera ausrichten' : 'Ansicht');
+  $('toolHint').classList.toggle('on', !!eraseTool);
+}
+
+document.querySelectorAll('.tool[data-tool]').forEach(btn => {
+  btn.onclick = () => {
+    if (!hasPattern) return alert('Erst ein Muster laden.');
+    if (!editable) return alert(EDIT_BLOCKED_MSG);
+    if (camAligning) setCamAligning(false);
+    setEraseTool(btn.dataset.tool);
+  };
+});
+
+const EDIT_BLOCKED_MSG =
+  'Waehrend des Stickens laesst sich das Muster nicht aendern. Druecke Pause - ' +
+  'danach kannst du alles bearbeiten, was noch nicht genaeht ist.';
+
+function updateEraseState(r) {
+  const steps = r.erase_steps || 0;
+  hasErasures = (r.erased_any != null) ? !!r.erased_any : (steps > 0 && hasErasures);
+  if (typeof r.editable === 'boolean') editable = r.editable;
+  if (typeof r.protect_before === 'number') protectBefore = r.protect_before;
+  $('eraseUndoBtn').disabled = !r.can_undo || !editable;
+  $('eraseResetBtn').disabled = !r.can_undo || !editable;
+  $('eraseStatus').textContent = steps ? `${steps} Aenderung${steps === 1 ? '' : 'en'}` : 'unveraendert';
+  $('eraseStatus').classList.toggle('on', steps > 0);
+  applyEditableToTools();
+}
+
+function applyEditableToTools() {
+  document.querySelectorAll('.tool[data-tool]').forEach(b => { b.disabled = !editable; });
+  // Untersuchen aendert nichts am Muster - das darf auch waehrend des
+  // Stickens gehen, dann eben ohne die Aenderungsknoepfe.
+  $('toolInspect').disabled = !inspectAvailable();
+  $('jumpRepairBtn').disabled = !editable || !criticalJumps.length;
+  $('optimizeBtn').disabled = !editable || !hasPattern || !patternResizable;
+  $('routeBtn').disabled = !editable || !hasPattern;
+  if (!editable && eraseTool) setEraseTool(eraseTool);   // aktives Werkzeug abschalten
+  updateSelectionBar();
+}
+
+// Massgeblicher Bearbeitungszustand vom Server (kennt den echten Fortschritt)
+async function refreshEditState() {
+  try {
+    const r = await postJson('/api/pattern/preview', fitBody());
+    updateEraseState(r);
+    renderCritAlert(viewStitchNo());
+  } catch (e) { /* Vorschau nicht verfuegbar - Zustand bleibt wie er ist */ }
+}
+
+// ---------- Sprungpruefung ----------
+// Rein informativ: sie verhindert das Starten NICHT. Wer die Fehlstellen
+// bewusst in Kauf nehmen will, laesst den Haken einfach weg.
+// Nach JEDER Aenderung an der Vorschau noetig - sonst stehen die orangen
+// Markierungen auf den Koordinaten von vorher. Beim Verkleinern eines Musters
+// von 15.7 auf 8 cm lagen sie dadurch bis zu 28.6 mm neben jedem Stich, und
+// die angezeigte Anzahl stimmte auch nicht (12 statt 9).
+let jumpCheckLauf = null;
+function scheduleJumpCheck() {
+  if (!jumpCheckOn || !hasPattern) return;
+  // Mehrere schnell aufeinanderfolgende Aenderungen zu einem Lauf buendeln.
+  if (jumpCheckLauf) return;
+  jumpCheckLauf = setTimeout(() => { jumpCheckLauf = null; runJumpCheck(); }, 60);
+}
+
+async function runJumpCheck() {
+  if (!hasPattern || !jumpCheckOn) return;
+  const r = await postJson('/api/pattern/jumps', {
+    ...fitBody(),
+    stitches_per_min: parseFloat($('cfgSpm').value) || 600,
+  });
+  criticalJumps = r.jumps || [];
+  const chip = $('jumpCheckResult');
+  chip.textContent = r.count ? `${r.count} kritisch` : 'alles machbar';
+  chip.classList.toggle('crit', r.count > 0);
+  chip.classList.toggle('fine', r.count === 0);
+  $('jumpCheckResult').title = r.count
+    ? `Bei ${r.stitches_per_min} Stichen/min${r.measured ? ' (gemessen)' : ''} schafft der Rahmen
+       hoechstens <b>${r.max_move_mm} mm</b> je Stich. ${r.count} Bewegung${r.count === 1 ? '' : 'en'}
+       ${r.count === 1 ? 'ist' : 'sind'} weiter, die laengste <b>${r.worst_mm} mm</b>.
+       Dort sticht die Nadel in den noch fahrenden Stoff.`
+    : `Bei ${r.stitches_per_min} Stichen/min${r.measured ? ' (gemessen)' : ''} sind alle Bewegungen
+       innerhalb der machbaren <b>${r.max_move_mm} mm</b> je Stich.`;
+  $('jumpRepairBtn').disabled = !editable || !r.count;
+  updateInspectAvailability();
+  renderCritAlert(viewStitchNo());
+  drawPreview();
+}
+
+$('jumpCheckToggle').onchange = async (e) => {
+  jumpCheckOn = e.target.checked;
+  if (!jumpCheckOn) {
+    criticalJumps = [];
+    closeInspect();
+    updateInspectAvailability();
+    $('jumpCheckResult').textContent = 'aus';
+    $('jumpCheckResult').classList.remove('crit', 'fine');
+    $('jumpRepairBtn').disabled = true;
+    drawPreview();
+    return;
+  }
+  if (!hasPattern) {
+    e.target.checked = false; jumpCheckOn = false;
+    return alert('Erst ein Muster laden.');
+  }
+  await runJumpCheck();
+};
+
+// ---------- Spruenge entfernen ----------
+function renderRouteResult(r) {
+  const el = $('routeResult');
+  if (!r) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  const kritisch = r.critical_after || 0;
+  el.classList.toggle('fine', r.jumps_after === 0 && kritisch === 0);
+  el.textContent = `${r.jumps_before} -> ${r.jumps_after} ${r.jumps_after === 1 ? 'Sprung' : 'Spruenge'}`
+    + (r.bridges ? ` · ${r.bridges} Bruecke${r.bridges === 1 ? '' : 'n'} ${r.bridge_mm} mm` : '')
+    + ` · +${r.extra_percent} % Faden`
+    + (kritisch ? ` · ${kritisch} kritisch` : '');
+  const teile = [
+    `${r.islands} Insel${r.islands === 1 ? '' : 'n'} (Teile, die sich nicht beruehren)` + (r.bridges
+      ? `. ${r.bridges} kurze Stueck${r.bridges === 1 ? '' : 'e'} ueber blanken Stoff, an den naechsten Punkten`
+        + ` (zusammen ${r.bridge_mm} mm, laengstes ${r.bridge_max_mm} mm)` : ''),
+    r.pauses ? `${r.pauses} Bruecke${r.pauses === 1 ? '' : 'n'} zu weit: dort Pause zum Fadenabschneiden (vernaeht)` : '',
+    `${r.connector_m} m Verbinder (${r.connector_stitches} Stiche): ${r.hidden_m} m unter spaeterer Naht,`
+      + ` ${r.on_top_m} m auf fertiger Naht, ${r.bare_mm} mm ueber Stoff`,
+    r.long_split ? `${r.long_split} zu lange Stiche geteilt (+${r.split_stitches} Einstiche)` : '',
+    r.fixed_runs || r.layer_pairs ? `Lagen erhalten: ${r.layer_pairs} Paare, ${r.fixed_runs} Stuecke nie umgedreht` : '',
+    r.trims_removed ? `${r.trims_removed} Fadenschnitt-Pausen entfallen` : '',
+    kritisch ? `${kritisch} Bewegungen bleiben zu weit fuer ${r.stitches_per_min}/min`
+      + (r.pauses ? ' (die Pausen-Spruenge: dort von Hand langsam kurbeln)' : '')
+      : `kein Stich weiter als ${r.limit_mm || '-'} mm (${r.stitches_per_min}/min)`,
+    `gerechnet in ${r.seconds} s`,
+  ];
+  el.title = teile.filter(Boolean).join('. ') + '.';
+}
+
+$('routeBtn').onclick = async () => {
+  const btn = $('routeBtn');
+  btn.disabled = true;
+  try {
+    const bruecke = parseFloat($('routeBridge').value);
+    const r = await withBusy('Spruenge werden entfernt', () => postJson('/api/pattern/route', {
+      ...fitBody(), touch_mm: parseFloat($('routeTouch').value) || 1.5,
+      stitches_per_min: currentSpm(),
+      max_bridge_mm: Number.isFinite(bruecke) ? bruecke : 10,
+      split_long: $('routeSplitLong').checked,
+    }));
+    applyEraseResult(r);
+    renderRouteResult(r.routing);
+    comparePoints = null;          // Vergleich gegen das Original neu laden
+  } finally {
+    btn.disabled = !hasPattern || !editable;
+  }
+};
+
+// Muster fuellt die Flaeche (Voreinstellung) - oder der ganze Rahmen, um die
+// Lage im Rahmen zu pruefen.
+$('fitToggle').onclick = () => {
+  view.fit = view.fit === 'pattern' ? 'hoop' : 'pattern';
+  view.zoom = 1; view.panX = 0; view.panY = 0;
+  $('fitToggle').textContent = view.fit === 'pattern' ? 'Muster' : 'Rahmen';
+  $('fitToggle').title = view.fit === 'pattern'
+    ? 'Ansicht: ganzes Muster - klicken fuer den ganzen Rahmen'
+    : 'Ansicht: ganzer Rahmen - klicken fuer das Muster';
+  drawPreview();
+};
+
+$('showConnectors').onchange = (e) => { showConnectors = e.target.checked; drawPreview(); };
+
+// Vorher/Nachher: solange gedrueckt, das Original zeigen. Gedrueckt halten
+// statt umschalten - so kann man nicht vergessen, dass man gerade das
+// Original ansieht, und nichts wird versehentlich am falschen Stand bearbeitet.
+// Gedrueckt-Zustand getrennt merken: beim ersten Druck wird das Original erst
+// geladen. Wird vorher schon losgelassen, darf die Anzeige danach nicht auf
+// "ORIGINAL" haengen bleiben.
+let compareHeld = false;
+async function compareStart() {
+  if (!hasPattern) return;
+  compareHeld = true;
+  if (!comparePoints) {
+    const r = await postJson('/api/pattern/original', fitBody());
+    const s = r.stitches, inv = 1 / (s.spm || 80);
+    comparePoints = s.x.map((x, i) => [x * inv, s.y[i] * inv, CMD_NAME[s.c[i]] || 'STITCH']);
+  }
+  if (!compareHeld) return;
+  comparing = true;
+  drawPreview();
+}
+function compareEnde() { compareHeld = false; if (comparing) { comparing = false; drawPreview(); } }
+$('compareBtn').addEventListener('mousedown', compareStart);
+$('compareBtn').addEventListener('touchstart', (e) => { e.preventDefault(); compareStart(); });
+['mouseup', 'mouseleave', 'touchend', 'touchcancel'].forEach(ev =>
+  $('compareBtn').addEventListener(ev, compareEnde));
+
+$('optimizeBtn').onclick = async () => {
+  const mode = $('optimizeMode').value;
+  const btn = $('optimizeBtn');
+  btn.disabled = true; btn.textContent = 'rechnet...';
+  try {
+    const r = await withBusy('Stichabstaende werden neu gesetzt', () => postJson('/api/pattern/optimize', {
+      ...fitBody(), mode,
+      stitch_mm: parseFloat($('pngStitch').value) || 1.6,
+      stitches_per_min: currentSpm(),
+    }));
+    applyEraseResult(r);
+    const i = r.info || {};
+    let text = `Spruenge ${r.jumps_before} → ${r.jumps_after}`;
+    if (r.critical_before || r.critical_after) text += `, kritische Stellen ${r.critical_before} → ${r.critical_after}`;
+    if (i.runs_after != null) text += `\n\n${i.runs_before} Teilstuecke wurden zu ${i.runs_after} durchgehenden Zuegen verbunden`
+      + (i.doubled ? `; ${i.doubled} Strecke(n) werden dafuer ein zweites Mal genaeht (statt zu springen).` : '.');
+    if (i.bridged != null) text += `\n\n${i.bridged} Uebergang(e) laufen jetzt ueber vorhandene Linien, ${i.jumps_left} Sprung/Spruenge bleiben.`;
+    if (i.before != null) text += `\n\nStiche ${i.before} → ${i.after}.`;
+    alert(text);
+    if (jumpCheckOn) await runJumpCheck();
+  } finally {
+    btn.textContent = 'Anwenden';
+    btn.disabled = !hasPattern || !editable;
+  }
+};
+
+$('jumpRepairBtn').onclick = async () => {
+  const r = await postJson('/api/pattern/repair-jumps', {
+    ...fitBody(),
+    stitches_per_min: parseFloat($('cfgSpm').value) || 600,
+  });
+  applyEraseResult(r);
+  const parts = [`Kritische Stellen: ${r.before} -> ${r.after}.`];
+  parts.push('Zuerst wurde die Reihenfolge umsortiert, sodass als naechstes '
+           + 'immer das naechstgelegene Nahtstueck drankommt - dadurch entfallen '
+           + 'weite Wege ganz.');
+  if (r.added) {
+    parts.push(`Was danach noch zu weit war, wurde in ${r.added} kleine Teilstuecke `
+             + 'zerlegt; dort liegt der Faden sichtbar auf dem Stoff.');
+  }
+  alert(parts.join(' '));
+  await runJumpCheck();
+};
+
+// ---------- Vorwarnung vor der naechsten kritischen Stelle ----------
+// Sinn: 3-5 kritische Stellen muss man nicht wegrechnen - man kann an
+// genau diesen Stellen kurz das Pedal zurueckziehen. Dafuer braucht man
+// aber rechtzeitig die Info, WANN sie kommt.
+// Kurze Zeitspannen: "0:00 min" waere hier nutzlos - bei wenigen Stichen
+// geht es um Sekundenbruchteile, und genau die entscheiden, ob man das
+// Pedal noch rechtzeitig zurueckziehen kann.
+function formatShort(seconds) {
+  if (!isFinite(seconds) || seconds < 0) return '-';
+  if (seconds < 10) return seconds.toFixed(1).replace('.', ',') + ' s';
+  if (seconds < 60) return Math.round(seconds) + ' s';
+  return formatEta(seconds) + ' min';
+}
+
+function nextCriticalFrom(stitchNo) {
+  let best = null;
+  for (const j of criticalJumps) {
+    if (j.at_stitch >= stitchNo && (!best || j.at_stitch < best.at_stitch)) best = j;
+  }
+  return best;
+}
+
+// Eine Box fuer alle Hinweise waehrend des Stickens - kritische Stellen,
+// gedrosselte Satinbreite, Bearbeitungssperre. Sonst muesste man mehrere
+// Stellen gleichzeitig im Blick behalten.
+function renderCritAlert(stitchNo) {
+  const el = $('critAlert');
+  const zeilen = [];
+
+  if (widthNotice) {
+    zeilen.push(`<span>Strichbreite auf <b>${widthNotice.applied.toFixed(1)} mm</b> gedrosselt `
+      + `(gewuenscht ${widthNotice.requested.toFixed(1)} mm). Fuer die volle Breite hoechstens `
+      + `<b>${widthNotice.maxSpm}</b> Stiche/min naehen.</span>`);
+  }
+
+  if (jumpCheckOn && criticalJumps.length) {
+    const laeuft = (lastState === 'RUNNING' || lastState === 'PAUSED_MANUAL' || lastState === 'PAUSED_COLOR');
+    const schautVoraus = scrubIndex !== null && stitchNoAt(scrubIndex) !== liveDone;
+
+    // Beim Vorausschauen waehrend eines laufenden Auftrags BEIDE Angaben:
+    // die echte Warnung darf nie von der Vorausschau verdeckt werden -
+    // sie ist die sicherheitsrelevante.
+    const zeigen = (ab, marke) => {
+      const j = nextCriticalFrom(ab);
+      if (!j) {
+        zeilen.push(`<span>${marke}Keine kritische Stelle mehr.</span>`);
+        return 1e9;
+      }
+      const left = j.at_stitch - ab;
+      zeilen.push(
+        `<span>${marke}Naechste kritische Stelle in <b>${left}</b> Stichen `
+        + `&middot; <b>${formatShort(left / (currentSpm() / 60))}</b></span>`
+        + `<span style="margin-left:auto">${j.distance_mm} mm &rarr; dort hoechstens `
+        + `<b>${j.max_spm}</b> Stiche/min</span>`);
+      return left;
+    };
+
+    let naechster;
+    if (laeuft && schautVoraus) {
+      naechster = zeigen(liveDone, 'Jetzt: ');
+      zeigen(stitchNo, `Ab Stich ${stitchNo}: `);
+    } else {
+      naechster = zeigen(stitchNo, '');
+    }
+    el.className = 'critalert' + (naechster <= 20 ? ' now' : '');
+  } else if (zeilen.length) {
+    el.className = 'critalert';
+  }
+
+  if (lastState === 'RUNNING') {
+    zeilen.push('<span>Sticken laeuft - zum Bearbeiten erst pausieren.</span>');
+  } else if (lastState === 'PAUSED_MANUAL' || lastState === 'PAUSED_COLOR') {
+    // protectBefore ist ein Muster-Index (ohne Vernaehstiche, mit Farbwechsel-
+    // Eintraegen) - angezeigt wird dieselbe Zaehlung wie die Stichanzeige.
+    const ab = previewPoints.length ? headTies + needlesBefore(protectBefore) + 1 : liveDone + 1;
+    zeilen.push(`<span>Pausiert - Aenderungen ab Stich ${ab} moeglich.</span>`);
+  }
+
+  if (!zeilen.length) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.innerHTML = zeilen.map(z => `<div class="critrow">${z}</div>`).join('');
+}
+
+function currentSpm() { return parseFloat($('cfgSpm').value) || 600; }
+
+// ---------- Fortschrittsbalken = zugleich Zeitachse ----------
+// Ein Element fuer beides. liveDone ist der ECHTE Stand (Balkenfuellung),
+// scrubIndex nur der frei ziehbare Blickpunkt. Die beiden werden bewusst
+// getrennt gehalten: frueher hat das Durchspielen den Live-Stand
+// ueberschrieben, danach zeigte die Vorschau waehrend des Stickens nichts
+// Sinnvolles mehr und die Warnung blieb auf dem simulierten Stich stehen.
+function scrubTotal() { return previewPoints.length; }
+function viewIndex() { return scrubIndex !== null ? scrubIndex : liveEntry(); }
+// Stichnummer des Blickpunkts in der Zaehlung der Stichanzeige
+function viewStitchNo() { return scrubIndex !== null ? stitchNoAt(scrubIndex) : liveDone; }
+
+function syncSimRange() {
+  $('scrub').max = Math.max(1, scrubTotal());
+  if (scrubIndex !== null) scrubIndex = Math.min(scrubIndex, scrubTotal());
+  renderScrub();
+}
+
+function renderScrub() {
+  const total = Math.max(1, scrubTotal());
+  const idx = viewIndex();
+  const live = liveEntry();
+  $('scrub').value = idx;
+  $('scrubDone').style.width = (live / total * 100).toFixed(2) + '%';
+  // Der "vorausgeschaute" Bereich hebt sich blass ab, ueberschreibt den
+  // echten Fortschritt aber nie.
+  const aheadFrom = Math.min(live, idx), aheadTo = Math.max(live, idx);
+  $('scrubAhead').style.left = (aheadFrom / total * 100).toFixed(2) + '%';
+  $('scrubAhead').style.width = ((aheadTo - aheadFrom) / total * 100).toFixed(2) + '%';
+
+  const pos = previewPoints[Math.max(0, idx - 1)];
+  const nr = viewStitchNo();
+  const zeit = formatEta(nr / (currentSpm() / 60));
+  $('scrubText').textContent =
+    `Stich ${nr} / ${stitchTotal()}  ·  ${zeit}`
+    + (pos ? `  ·  X ${(pos[0] / 10).toFixed(2)}  Y ${(pos[1] / 10).toFixed(2)} cm` : '');
+  $('scrubLiveBtn').style.display = scrubIndex !== null ? '' : 'none';
+  renderCritAlert(nr);
+  drawPreview();
+}
+
+function stopScrubPlay() {
+  if (scrubTimer) { clearInterval(scrubTimer); scrubTimer = null; }
+  $('scrubPlayBtn').textContent = 'Vorschau abspielen';
+  $('scrubPlayBtn').classList.remove('primary');
+}
+
+$('scrub').oninput = () => {
+  stopScrubPlay();
+  scrubIndex = parseInt($('scrub').value) || 0;
+  // In der Pause: die gezogene Stelle gleich als "Weiter ab Stich" eintragen -
+  // so sucht man nach einem Fadenriss auf der Zeitachse, wo der Faden
+  // aufhoert, und drueckt dann nur noch "Anfahren".
+  if (lastState === 'PAUSED_MANUAL' || lastState === 'PAUSED_COLOR') {
+    $('seekInput').value = Math.max(1, stitchNoAt(scrubIndex));
+  }
+  renderScrub();
+};
+$('scrubLiveBtn').onclick = () => { stopScrubPlay(); scrubIndex = null; renderScrub(); };
+
+$('scrubPlayBtn').onclick = () => {
+  if (scrubTimer) return stopScrubPlay();
+  if (scrubIndex === null || scrubIndex >= scrubTotal()) scrubIndex = 0;
+  $('scrubPlayBtn').textContent = 'Anhalten';
+  $('scrubPlayBtn').classList.add('primary');
+  // Position aus der VERSTRICHENEN ZEIT ableiten, nicht pro Tick hochzaehlen:
+  // Browser drosseln Timer in Hintergrund-Tabs, ein Zaehler liefe dann zu
+  // langsam - und genau die Zeitangabe soll ja stimmen.
+  const t0 = performance.now(), from = scrubIndex;
+  scrubTimer = setInterval(() => {
+    const idx = from + Math.round((performance.now() - t0) / 1000 * currentSpm() / 60);
+    if (idx >= scrubTotal()) { scrubIndex = scrubTotal(); renderScrub(); stopScrubPlay(); return; }
+    scrubIndex = idx;
+    renderScrub();
+  }, 40);
+};
+
+function updateMaxMoveHint() {
+  const spm = parseFloat($('cfgSpm').value) || 600;
+  // Gleiche Rechnung wie jumps.py: 6000 Schritte/s, halbe Nadelperiode.
+  const mm = 6000 * (60 / spm) * 0.5 / (parseFloat($('cfgStepsPerMm').value) || 80);
+  $('cfgMaxMove').textContent = mm.toFixed(2) + ' mm';
+}
+$('cfgSpm').oninput = () => { updateMaxMoveHint(); if (jumpCheckOn) runJumpCheck(); };
+
+// Groesse und Lage bleiben beim Radieren unveraendert: der Server rechnet
+// weiter gegen die Bounding-Box VOR der ersten Loeschung (_base_bounds()).
+function applyEraseResult(r) {
+  // Das Ergebnis-Chip der Sprungbeseitigung gilt nur fuer genau das Muster,
+  // das sie erzeugt hat - nach Rueckgaengig, Radieren usw. waere es veraltet.
+  // Der Knopf "Spruenge entfernen" zeigt es danach selbst wieder an.
+  renderRouteResult(null);
+  comparePoints = null;
+  setPreviewFrom(r);
+  naturalWidthMm = r.width_mm;
+  naturalHeightMm = r.height_mm;
+  lastFitScale = r.scale;
+  renderPatternStats(r);
+  showOverflow(r);
+  updateEraseState(r);
+  syncSimRange();
+  drawPreview();
+  scheduleJumpCheck();
+}
+
+async function commitDraft(draft) {
+  const freehand = isFreehand(draft.shape);
+  if (draft.points.length < (freehand && draft.shape !== 'draw' ? 3 : 2)) return;
+  if (!freehand) {
+    // Ein blosser Klick ohne Ziehen ist keine Eingabe.
+    const [a, b] = draft.points;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) * baseScale * view.zoom < 4) return;
+  }
+  const points = draft.points.map(([x, y]) => [Number(x.toFixed(3)), Number(y.toFixed(3))]);
+
+  // Markieren aendert nichts am Muster - es sammelt nur Bereiche. Mehrere
+  // Zuege addieren sich, damit sich auch ein Schriftzug aus lauter einzelnen
+  // Buchstaben in einem Rutsch auswaehlen laesst.
+  if (SELECT_TOOLS.includes(draft.shape)) {
+    selectRegions.push({shape: SELECT_SHAPE[draft.shape], points});
+    updateSelectionBar();
+    drawPreview();
+    return;
+  }
+
+  if (DRAW_TOOLS.includes(draft.shape)) {
+    applyEraseResult(await postJson('/api/pattern/add-line', {
+      ...fitBody(), points, stitch_mm: parseFloat($('pngStitch').value) || 1.6,
+    }));
+  } else {
+    applyEraseResult(await postJson('/api/pattern/erase', {
+      ...fitBody(), shape: draft.shape, points,
+    }));
+  }
+  if (jumpCheckOn) await runJumpCheck();
+}
+
+// ---------- Lupe: einzelne Spruenge untersuchen ----------
+// Nach den Optimierern bleiben nur noch Stellen uebrig, die zwischen wirklich
+// getrennten Motivteilen liegen. Die lassen sich nicht mehr wegrechnen - aber
+// pro Stelle unterschiedlich behandeln: kurze ausbessern (unsichtbar), lange
+// lieber langsamer naehen (Ausbessern zoege einen sichtbaren Faden).
+function inspectAvailable() {
+  return jumpCheckOn && criticalJumps.length > 0 && criticalJumps.length < MAX_INSPECT_JUMPS;
+}
+
+function updateInspectAvailability() {
+  const btn = $('toolInspect');
+  btn.disabled = !inspectAvailable();
+  btn.title = criticalJumps.length >= MAX_INSPECT_JUMPS
+    ? `Erst unter ${MAX_INSPECT_JUMPS} Spruengen sinnvoll - jetzt ${criticalJumps.length}. Lass zuerst eine Optimierung laufen.`
+    : (criticalJumps.length ? 'Einzelne Spruenge untersuchen'
+                            : 'Keine kritischen Stellen vorhanden');
+  if (!inspectAvailable() && eraseTool === 'inspect') setEraseTool('inspect');
+  if (!inspectAvailable()) closeInspect();
+}
+
+function closeInspect() {
+  inspectIndex = null;
+  $('inspectBar').style.display = 'none';
+  drawPreview();
+}
+
+// Den Sprung waehlen, dessen Strecke dem Klick am naechsten liegt.
+function pickJumpAt(mx, my) {
+  let best = null, bestD = Infinity;
+  criticalJumps.forEach((j, i) => {
+    const [ax, ay] = j.from, [bx, by] = j.to;
+    const vx = bx - ax, vy = by - ay;
+    const len2 = vx * vx + vy * vy;
+    const tt = len2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * vx + (my - ay) * vy) / len2)) : 0;
+    const d = Math.hypot(mx - (ax + vx * tt), my - (ay + vy * tt));
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  // Trefferradius in mm, damit er bei jedem Zoom gleich gross wirkt
+  const radius = 14 / (baseScale * view.zoom);
+  return bestD <= radius ? best : null;
+}
+
+function showInspect(i) {
+  const j = criticalJumps[i];
+  if (!j) return closeInspect();
+  inspectIndex = i;
+  $('inspectBar').style.display = '';
+  $('inspectWhich').textContent = `Sprung ${i + 1} von ${criticalJumps.length}`;
+  $('inspectNums').textContent =
+    `${j.distance_mm} mm · braucht ${j.needed_ms} ms, verfuegbar ${j.available_ms} ms`
+    + ` · bei Stich ${j.at_stitch}`;
+  $('inspectCause').textContent = j.cause || '';
+  $('inspectAdvice').textContent = j.advice || '';
+  // Nur anbieten, was hier auch sinnvoll ist
+  $('inspectDelBtn').style.display = (j.action === 'delete_run') ? '' : 'none';
+  $('inspectFixBtn').textContent = (j.action === 'slow_down')
+    ? 'Trotzdem ausbessern (sichtbar)' : 'Diese Stelle ausbessern';
+  $('inspectFixBtn').disabled = !editable;
+  $('inspectDelBtn').disabled = !editable;
+  drawPreview();
+}
+
+$('inspectPrev').onclick = () => showInspect((inspectIndex - 1 + criticalJumps.length) % criticalJumps.length);
+$('inspectNext').onclick = () => showInspect((inspectIndex + 1) % criticalJumps.length);
+$('inspectClose').onclick = closeInspect;
+$('inspectGotoBtn').onclick = () => {
+  const j = criticalJumps[inspectIndex];
+  if (!j) return;
+  scrubIndex = Math.max(0, j.index);
+  renderScrub();
+  drawPreview();
+};
+
+async function inspectAction(mode) {
+  const j = criticalJumps[inspectIndex];
+  if (!j) return;
+  const merk = inspectIndex;
+  const r = await postJson('/api/pattern/fix-one-jump', {
+    ...fitBody(), index: j.index, mode, stitches_per_min: currentSpm(),
+  });
+  applyEraseResult(r);
+  await runJumpCheck();
+  // Nach der Aenderung sinnvoll weitermachen: dieselbe Position in der Liste,
+  // sonst die letzte - so arbeitet man sich ohne Suchen durch.
+  if (criticalJumps.length === 0) closeInspect();
+  else showInspect(Math.min(merk, criticalJumps.length - 1));
+}
+$('inspectFixBtn').onclick = () => inspectAction('repair');
+$('inspectDelBtn').onclick = () => inspectAction('delete_run');
+
+// ---------- Aktionen auf der Markierung ----------
+const restyleBody = () => ({
+  style: $('restyleStyle').value,
+  line_width_mm: parseFloat($('restyleWidth').value) || 0,
+  satin_density_mm: parseFloat($('pngSatinDensity')?.value) || 0.4,
+  underlay: $('restyleUnderlay').checked,
+  stitch_mm: parseFloat($('pngStitch').value) || 1.6,
+});
+
+function showRestyleNote(r) {
+  const note = $('restyleNote');
+  if (r && r.line_width_limited) {
+    note.style.display = '';
+    note.classList.add('warn');
+    note.textContent = `Breite auf ${r.line_width_mm} mm begrenzt (max. bei dieser Geschwindigkeit)`;
+  } else if (r && r.max_spm_for_width) {
+    note.style.display = '';
+    note.classList.remove('warn');
+    note.textContent = `max. ${r.max_spm_for_width} Stiche/min bei dieser Breite`;
+  } else {
+    note.style.display = 'none';
+  }
+}
+
+async function afterPatternEdit(r) {
+  applyEraseResult(r);
+  if (r.patterns) await loadSavedList();
+  if (jumpCheckOn) await runJumpCheck();
+}
+
+$('selectionClearBtn').onclick = clearSelection;
+
+$('selectionApplyBtn').onclick = async () => {
+  if (!selectRegions.length) return;
+  const aktion = $('selectionAction').value;
+  const regions = selectRegions.map(r => ({shape: r.shape, points: r.points}));
+
+  if (aktion === 'part') {
+    const name = prompt('Name fuer das Teilstueck (erscheint danach in der Musterliste):',
+                        'Teil 2');
+    if (!name) return;
+    const r = await postJson('/api/pattern/split-part', {...fitBody(), regions, name});
+    await afterPatternEdit(r);
+    clearSelection();
+    alert(`Teilstueck "${r.part_name}" gespeichert (${r.part_stitches} Stiche).\n` +
+          `Im aktuellen Muster bleiben ${r.rest_stitches} Stiche.\n\n` +
+          'Sticke jetzt diesen Teil. Danach das Teilstueck in der Musterliste laden - ' +
+          'es sitzt automatisch an derselben Stelle.\n\n' +
+          'Tipp: Beim Heraustrennen entstehen an den Schnittstellen Luecken. ' +
+          'Lass danach einmal "Reihenfolge auf kurze Wege" laufen - das raeumt sie auf.');
+    return;
+  }
+  if (aktion === 'erase') {
+    let r = null;
+    for (const reg of regions) {
+      r = await postJson('/api/pattern/erase', {...fitBody(), shape: reg.shape, points: reg.points});
+    }
+    await afterPatternEdit(r);
+    clearSelection();
+    return;
+  }
+  if (aktion === 'fill') {
+    const r = await postJson('/api/pattern/fill-region', {
+      ...fitBody(), regions,
+      density_mm: parseFloat($('pngDensity').value) || 0.45,
+      stitch_mm: parseFloat($('pngStitch').value) || 1.6,
+    });
+    await afterPatternEdit(r);
+    return;
+  }
+  const r = await postJson('/api/pattern/restyle', {...fitBody(), ...restyleBody(), regions});
+  showRestyleNote(r);
+  await afterPatternEdit(r);
+};
+
+// Ohne Markierung gilt die Stichart fuer das ganze Muster.
+$('restyleBtn').onclick = async () => {
+  const regions = selectRegions.map(r => ({shape: r.shape, points: r.points}));
+  const r = await postJson('/api/pattern/restyle',
+                           {...fitBody(), ...restyleBody(), ...(regions.length ? {regions} : {})});
+  showRestyleNote(r);
+  await afterPatternEdit(r);
+};
+
+$('restyleStyle').onchange = () => {
+  const satin = $('restyleStyle').value === 'satin';
+  $('restyleWidth').disabled = !satin;
+  $('restyleUnderlay').disabled = !satin;
+};
+
+$('eraseUndoBtn').onclick = async () => applyEraseResult(await postJson('/api/pattern/erase/undo', fitBody()));
+$('eraseResetBtn').onclick = async () => applyEraseResult(await postJson('/api/pattern/erase/reset', fitBody()));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (eraseDraft) { eraseDraft = null; stopAnts(); drawPreview(); }
+  if (eraseTool) setEraseTool(eraseTool);
+  if (camAligning) setCamAligning(false);
+});
+
+// ---------- Kamera-Overlay ----------
+// Wichtiger Unterschied zur ersten Fassung: nicht mehr das MUSTER wird in
+// Kamerakoordinaten umgerechnet, sondern das Videobild wird per CSS-
+// Transformation unter das Muster gelegt. Dadurch bleiben Zoom, Verschieben,
+// Zeigerposition und Radierer bei eingeschaltetem Overlay unveraendert
+// benutzbar - vorher hat der Kameramodus all das ausser Kraft gesetzt.
+function saveCamCalib() { localStorage.setItem('camCalib2', JSON.stringify(camCalib)); }
+
+function updateCamTransform() {
+  const layer = $('camLayer');
+  const pxPerMm = baseScale * view.zoom;            // Bitmap-Pixel je mm
+  const k = cssPerBitmap();                          // Bitmap-Pixel -> CSS-Pixel
+  const tx = (view.panX + camCalib.offsetXmm * pxPerMm) * k;
+  const ty = (view.panY - camCalib.offsetYmm * pxPerMm) * k;
+  const s = camCalib.scale * view.zoom;
+  const mirror = camCalib.mirror ? ' scaleX(-1)' : '';
+  const t = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) rotate(${camCalib.rotationDeg}deg) scale(${s.toFixed(4)})${mirror}`;
+  $('camVideo').style.transform = t;
+  $('camStill').style.transform = t;
+  layer.style.opacity = camCalib.opacity / 100;
+}
+
+async function listCameras() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d => d.kind === 'videoinput');
+    const sel = $('camDevice');
+    sel.innerHTML = cams.length
+      ? cams.map((c, i) => `<option value="${c.deviceId}">${c.label || 'Kamera ' + (i + 1)}</option>`).join('')
+      : '<option value="">- keine Kamera gefunden -</option>';
+    if (camCalib.deviceId && cams.some(c => c.deviceId === camCalib.deviceId)) sel.value = camCalib.deviceId;
+  } catch (e) { /* ohne Freigabe liefert der Browser keine Liste - erst nach Start */ }
+}
+
+async function startCamera() {
+  const wanted = $('camDevice').value;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: wanted ? {deviceId: {exact: wanted}} : true,
+    });
+  } catch (err) {
+    alert('Kamera konnte nicht gestartet werden: ' + err.message);
+    return false;
+  }
+  $('camVideo').srcObject = camStream;
+  cameraOn = true;
+  $('camLayer').classList.add('on');
+  $('camControls').style.display = '';
+  $('camToggleBtn').textContent = 'Stopp';
+  camCalib.deviceId = $('camDevice').value;
+  saveCamCalib();
+  await listCameras();          // erst jetzt liefert der Browser echte Namen
+  drawPreview();
+  return true;
+}
+
+function stopCamera() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  cameraOn = false;
+  setCamAligning(false);
+  setCamFrozen(false);
+  $('camLayer').classList.remove('on');
+  $('camControls').style.display = 'none';
+  $('camToggleBtn').textContent = 'Start';
+  drawPreview();
+}
+
+$('camToggleBtn').onclick = () => { cameraOn ? stopCamera() : startCamera(); };
+$('camDevice').onchange = async () => { if (cameraOn) { stopCamera(); await startCamera(); } };
+
+function setCamAligning(on) {
+  camAligning = on && cameraOn;
+  $('camAlignBtn').classList.toggle('primary', camAligning);
+  canvas.classList.toggle('aligning', camAligning);
+  if (camAligning && eraseTool) setEraseTool(eraseTool);   // Radierer aus
+  $('toolHint').textContent = camAligning ? 'Kamera ausrichten' : (eraseTool ? $('toolHint').textContent : 'Ansicht');
+  $('camAlignHint').style.color = camAligning ? 'var(--warn)' : '';
+}
+$('camAlignBtn').onclick = () => setCamAligning(!camAligning);
+
+// Standbild: ein bewegtes Kamerabild laesst sich kaum sauber ausrichten.
+function setCamFrozen(on) {
+  camFrozen = on && cameraOn;
+  $('camLayer').classList.toggle('frozen', camFrozen);
+  $('camFreezeBtn').classList.toggle('primary', camFrozen);
+  $('camFreezeBtn').textContent = camFrozen ? 'Live' : 'Standbild';
+}
+$('camFreezeBtn').onclick = () => {
+  if (camFrozen) return setCamFrozen(false);
+  const v = $('camVideo');
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  $('camStill').src = c.toDataURL('image/jpeg', 0.85);
+  setCamFrozen(true);
+};
+
+$('camRotation').oninput = () => {
+  camCalib.rotationDeg = parseFloat($('camRotation').value);
+  $('camRotationVal').textContent = camCalib.rotationDeg.toFixed(1) + '°';
+  drawPreview();
+};
+$('camRotation').onchange = saveCamCalib;
+$('camOpacity').oninput = () => {
+  camCalib.opacity = parseFloat($('camOpacity').value);
+  $('camOpacityVal').textContent = camCalib.opacity + '%';
+  drawPreview();
+};
+$('camOpacity').onchange = saveCamCalib;
+$('camMirror').onchange = () => { camCalib.mirror = $('camMirror').checked; saveCamCalib(); drawPreview(); };
+
+function resetCamCalib() {
+  const keep = {deviceId: camCalib.deviceId, opacity: camCalib.opacity};
+  camCalib = Object.assign({}, CAM_DEFAULT, keep);
+  syncCamControls();
+  saveCamCalib();
+  drawPreview();
+}
+$('camResetBtn').onclick = resetCamCalib;
+
+function syncCamControls() {
+  $('camRotation').value = camCalib.rotationDeg;
+  $('camRotationVal').textContent = Number(camCalib.rotationDeg).toFixed(1) + '°';
+  $('camOpacity').value = camCalib.opacity;
+  $('camOpacityVal').textContent = camCalib.opacity + '%';
+  $('camMirror').checked = !!camCalib.mirror;
+}
+$('camPanel').addEventListener('toggle', () => { if ($('camPanel').open) listCameras(); scheduleLayout(); });
+// Kamera nie im Hintergrund weiterlaufen lassen (Anzeigelampe bleibt sonst an)
+window.addEventListener('pagehide', stopCamera);
+
+// ---------- Live-Status per WebSocket (mit Auto-Reconnect) ----------
+const STATE_LABELS = {
+  IDLE: 'bereit', RUNNING: 'laeuft', PAUSED_MANUAL: 'pausiert', PAUSED_COLOR: 'pausiert (Farbe)',
+  STOPPED: 'gestoppt', DONE: 'fertig', ERROR: 'Fehler',
+};
+const STATE_BADGE_CLASS = {
+  RUNNING: 'ok', DONE: 'ok', PAUSED_MANUAL: 'warn', PAUSED_COLOR: 'warn', ERROR: 'bad', STOPPED: 'bad',
+};
+
+function formatEta(seconds) {
+  if (!isFinite(seconds) || seconds < 0) return '-';
+  const m = Math.floor(seconds / 60), s = Math.round(seconds % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+// Nach einem Neuladen mitten im Auftrag: Muster und Einstellungen des
+// laufenden Auftrags uebernehmen. Sonst blieb die Vorschau leer - und nach
+// einem Fadenriss liess sich die Stelle nicht auf der Zeitachse suchen.
+// Laeuft VOR connectWs(): applyPatternResult() setzt den Fortschritt zurueck,
+// den der erste Status danach wieder richtig setzt.
+async function adoptRunningJob() {
+  try {
+    const res = await fetch('/api/job/current');
+    if (!res.ok) return;
+    const j = await res.json();
+    if (!j.active || !j.has_pattern || hasPattern) return;
+    const b = j.fit_body || {};
+    $('mirrorX').checked = !!b.mirror_x;
+    $('mirrorY').checked = !!b.mirror_y;
+    setRotation(b.rotation || 0);
+    const pr = await fetch('/api/pattern/preview', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b),
+    });
+    if (!pr.ok) return;
+    applyPatternResult(await pr.json());
+  } catch (e) { /* ohne Vorschau geht es auch - die Zahlen kommen vom Feeder */ }
+}
+
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/status`);
+  ws.onmessage = (ev) => {
+    const s = JSON.parse(ev.data);
+    // Vor dem Zustandswechsel: updateTransportButtons() belegt das Feld
+    // "Weiter ab Stich" mit liveDone + 1 vor. Frueher lief das mit dem alten
+    // Wert (nach einem Neuladen: 0) - vorbelegt war dann Stich 1.
+    // Fertig gestickt: die Vorschau sieht wieder aus wie vor dem Start (kein
+    // Gruen). Der Feeder meldet nach dem Ende weiter done = total - ohne das
+    // blieb das Gruen stehen und kam auch bei einem neu geladenen Muster wieder.
+    liveDone = s.state === 'DONE' ? 0 : s.done;
+    liveTotal = s.total;
+    resumeBlocked = s.resume_blocked || '';
+    $('stStitches').textContent = `${s.done} / ${s.total}`;
+    $('stStateBadge').textContent = STATE_LABELS[s.state] || s.state;
+    $('stStateBadge').className = 'badge ' + (STATE_BADGE_CLASS[s.state] || 'warn');
+    $('stColor').textContent = `${s.color_index} / ${s.color_changes_total}`;
+    $('stPos').textContent = `${(s.x_mm / 10).toFixed(1)} / ${(s.y_mm / 10).toFixed(1)}`;
+    $('stSpeed').textContent = s.period_ms > 0 ? Math.round(60000 / s.period_ms) + '/min' : '-';
+    $('stEta').textContent = s.period_ms > 0 ? formatEta((s.total - s.done) * s.period_ms / 1000) : '-';
+
+    // Bearbeiten ist waehrend des Laufs gesperrt, in der Pause erlaubt.
+    // Beim Wechsel den massgeblichen Zustand beim Server holen (der kennt
+    // auch protect_before, also wie weit schon genaeht ist).
+    if (s.state !== lastState) {
+      lastState = s.state;
+      editable = (s.state !== 'RUNNING');
+      applyEditableToTools();
+      updateTransportButtons(s.state);
+      if (hasPattern) refreshEditState();
+      if (s.state === 'DONE') {
+        stitchedTrail = [];
+        stopScrubPlay();
+        scrubIndex = null;
+        renderScrub();
+      }
+    }
+    updateResumeLock();
+
+    if (s.done !== lastDoneCount) {
+      lastDoneCount = s.done;
+      liveDone = s.state === 'DONE' ? 0 : s.done;
+      // Musterkoordinaten (ohne den Versatz von "Mustermitte hier setzen") -
+      // in denen zeichnet die Vorschau. s.x_mm/s.y_mm sind Maschinenkoordinaten.
+      currentPos = [s.pattern_x_mm ?? s.x_mm, s.pattern_y_mm ?? s.y_mm];
+      stitchedTrail.push(currentPos);
+      // Der echte Stand aktualisiert IMMER Fuellung und Warnung. Zieht man
+      // gerade selbst am Regler, bleibt nur der Blickpunkt stehen - die
+      // Live-Anzeige laeuft trotzdem weiter.
+      renderScrub();
+    }
+    if (s.warning_seq !== lastWarnSeq) {
+      lastWarnSeq = s.warning_seq;
+      const log = $('warnLog');
+      log.textContent += s.last_warning + '\n';
+      log.scrollTop = log.scrollHeight;
+    }
+    if (s.state === 'PAUSED_COLOR' || s.state === 'PAUSED_MANUAL') {
+      $('pauseMsg').textContent = s.message || 'Pausiert';
+      $('pauseBanner').classList.add('show');
+    } else {
+      $('pauseBanner').classList.remove('show');
+    }
+    if (s.state === 'ERROR' && s.message) {
+      $('faultMsg').textContent = s.message;
+      $('faultBanner').classList.add('show');
+    }
+    if (s.state === 'DONE' && lastJobKind === 'testsquare') {
+      $('testSquareBanner').classList.add('show');
+      lastJobKind = null;
+    }
+  };
+  ws.onclose = () => setTimeout(connectWs, 2000);
+}
+adoptRunningJob().finally(connectWs);
+
+// ---------- Start ----------
+// Alle Sofortaufrufe bewusst GANZ am Ende: sie greifen auf Zustand und
+// Elemente zu, die weiter oben erst deklariert werden. Frueher standen sie
+// mitten im Skript und liefen dadurch in die temporale Todeszone von let/const.
+updatePngMethodHint();
+syncCamControls();
+resizeCanvas();
+scheduleLayout();
+loadPorts();
+loadHoops();
+loadSavedList();
+loadSettings().then(() => { applyHoopSelection(); updateMaxMoveHint(); updateSatinSpeedHint(); });
+checkPendingJob();
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 640" font-family="Helvetica, Arial, sans-serif">
+  <rect width="1130" height="640" fill="#ffffff"/>
+  <text x="30" y="38" font-size="22" font-weight="bold" fill="#111">Verdrahtung: Arduino Uno + CNC-Shield V3 (eigene Zeichnung, schematisch)</text>
+  <!-- Platine -->
+  <rect x="30" y="70" width="600" height="480" rx="14" fill="#24523f" stroke="#163428" stroke-width="3"/>
+  <text x="330" y="540" font-size="14" fill="#cfe8dc" text-anchor="middle">CNC-Shield V3 auf Arduino Uno (Draufsicht, nicht maßstäblich)</text>
+  <!-- linker Header-Block -->
+  <g font-size="12" fill="#e8f5ee">
+    <rect x="50" y="95" width="120" height="190" rx="6" fill="#1a3d2f"/>
+    <text x="110" y="113" text-anchor="middle" font-weight="bold">Stiftleisten links</text>
+    <text x="60" y="137">EN/GND</text>
+    <text x="60" y="162">X.STEP/DIR</text>
+    <text x="60" y="187">Y.STEP/DIR</text>
+    <text x="60" y="212">Z.STEP/DIR</text>
+    <text x="60" y="237">A.STEP/DIR</text>
+    <text x="60" y="262">5V/GND</text>
+  </g>
+  <circle cx="155" cy="183" r="7" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>
+  <circle cx="145" cy="258" r="6" fill="#dc2626" stroke="#fff" stroke-width="1.5"/>
+  <circle cx="160" cy="258" r="6" fill="#111" stroke="#fff" stroke-width="1.5"/>
+  <!-- Treibersockel -->
+  <g font-size="15" font-weight="bold" text-anchor="middle">
+    <rect x="200" y="95" width="150" height="190" rx="8" fill="#e9eef2" stroke="#7c3aed" stroke-width="4"/>
+    <text x="275" y="125" fill="#111">Sockel X</text>
+    <text x="275" y="150" font-size="12" font-weight="normal" fill="#333">DRV8825</text>
+    <text x="275" y="170" font-size="12" font-weight="normal" fill="#333">STEP D2 · DIR D5</text>
+    <text x="275" y="270" font-size="13" fill="#7c3aed">→ Motor X</text>
+    <rect x="370" y="95" width="150" height="190" rx="8" fill="#3b5d50" stroke="#8fb3a3" stroke-width="2" stroke-dasharray="6 5"/>
+    <text x="445" y="125" fill="#cfe8dc">Sockel Y</text>
+    <text x="445" y="150" font-size="12" font-weight="normal" fill="#cfe8dc">bleibt LEER</text>
+    <text x="445" y="170" font-size="12" font-weight="normal" fill="#cfe8dc">(D3 = Nadelsensor)</text>
+    <rect x="200" y="300" width="150" height="190" rx="8" fill="#e9eef2" stroke="#7c3aed" stroke-width="4"/>
+    <text x="275" y="330" fill="#111">Sockel Z</text>
+    <text x="275" y="355" font-size="12" font-weight="normal" fill="#333">DRV8825</text>
+    <text x="275" y="375" font-size="12" font-weight="normal" fill="#333">STEP D4 · DIR D7</text>
+    <text x="275" y="475" font-size="13" fill="#7c3aed">→ Motor Y</text>
+    <rect x="370" y="300" width="150" height="190" rx="8" fill="#3b5d50" stroke="#8fb3a3" stroke-width="2" stroke-dasharray="6 5"/>
+    <text x="445" y="330" fill="#cfe8dc">Sockel A</text>
+    <text x="445" y="355" font-size="12" font-weight="normal" fill="#cfe8dc">leer</text>
+  </g>
+  <g font-size="10" fill="#333" text-anchor="middle">
+    <text x="275" y="205">Motorstecker B2 B1 A1 A2</text>
+    <text x="275" y="410">Motorstecker B2 B1 A1 A2</text>
+    <text x="275" y="228">Jumper: nur M2 = 1/16</text>
+    <text x="275" y="433">Jumper: nur M2 = 1/16</text>
+  </g>
+  <!-- Endstop-Leiste -->
+  <rect x="540" y="95" width="75" height="395" rx="6" fill="#1a3d2f"/>
+  <g font-size="12" fill="#e8f5ee">
+    <text x="577" y="113" text-anchor="middle" font-weight="bold">rechts</text>
+    <text x="548" y="140">X- / X+</text><text x="548" y="154" font-size="10" fill="#9cc">D9</text>
+    <text x="548" y="180">Y- / Y+</text><text x="548" y="194" font-size="10" fill="#9cc">D10</text>
+    <text x="548" y="220">Z- / Z+</text><text x="548" y="234" font-size="10" fill="#9cc">D11</text>
+    <text x="548" y="260">SpnEn</text><text x="548" y="274" font-size="10" fill="#9cc">D12</text>
+    <text x="548" y="300" fill="#8fb3a3">SpnDir</text>
+    <text x="548" y="325" fill="#8fb3a3">CoolEn</text>
+    <text x="548" y="350" fill="#8fb3a3">Abort</text>
+    <text x="548" y="375" fill="#8fb3a3">Hold</text>
+    <text x="548" y="400" fill="#8fb3a3">Resume</text>
+    <text x="548" y="425" fill="#8fb3a3">E-Stop</text>
+  </g>
+  <g stroke="#fff" stroke-width="1.5">
+    <circle cx="605" cy="145" r="7" fill="#2563eb"/>
+    <circle cx="605" cy="185" r="7" fill="#16a34a"/>
+    <circle cx="605" cy="225" r="7" fill="#2563eb"/>
+    <circle cx="605" cy="265" r="7" fill="#16a34a"/>
+  </g>
+  <!-- Versorgung -->
+  <rect x="50" y="410" width="120" height="70" rx="6" fill="#1e5fa8" stroke="#0f3d70" stroke-width="2"/>
+  <text x="110" y="438" font-size="13" fill="#fff" text-anchor="middle" font-weight="bold">12–36 V</text>
+  <text x="110" y="460" font-size="12" fill="#fff" text-anchor="middle">−      +</text>
+  <text x="110" y="500" font-size="11" fill="#cfe8dc" text-anchor="middle">Motor-Netzteil</text>
+  <!-- Legende -->
+  <g font-size="14" fill="#111">
+    <text x="660" y="90" font-size="17" font-weight="bold">Anschlüsse</text>
+    <circle cx="672" cy="120" r="8" fill="#f59e0b"/><text x="690" y="125"><tspan font-weight="bold">Nadelsensor S</tspan> → Y.STEP/DIR, linker Pin = D3</text>
+    <text x="690" y="143" font-size="12" fill="#555">Interrupt-Pin, Magnet am Handrad der Nähmaschine</text>
+    <circle cx="672" cy="175" r="8" fill="#dc2626"/><text x="690" y="180"><tspan font-weight="bold">+5 V</tspan> aller Hall-Sensoren → 5V/GND, linker Pin</text>
+    <circle cx="672" cy="205" r="8" fill="#111"/><text x="690" y="210"><tspan font-weight="bold">GND</tspan> aller Hall-Sensoren → 5V/GND, rechter Pin</text>
+    <circle cx="672" cy="240" r="8" fill="#2563eb"/><text x="690" y="245"><tspan font-weight="bold">X-Sensoren</tspan></text>
+    <text x="690" y="265" font-size="13">X_HOME (zuerst erreicht, links) → X- oder X+ = D9</text>
+    <text x="690" y="283" font-size="13">X_END (rechts) → Z- oder Z+ = D11</text>
+    <circle cx="672" cy="315" r="8" fill="#16a34a"/><text x="690" y="320"><tspan font-weight="bold">Y-Sensoren</tspan></text>
+    <text x="690" y="340" font-size="13">Y_HOME (zuerst erreicht) → SpnEn = D12</text>
+    <text x="690" y="358" font-size="13">Y_END (fernes Ende, im Rachen) → Y- oder Y+ = D10</text>
+    <rect x="664" y="383" width="16" height="16" fill="#e9eef2" stroke="#7c3aed" stroke-width="3"/><text x="690" y="396"><tspan font-weight="bold">Motoren</tspan>: X im Sockel X, Y im Sockel Z</text>
+    <text x="690" y="414" font-size="13">ENABLE gemeinsam auf D8 (aktiv LOW)</text>
+    <text x="660" y="455" font-size="15" font-weight="bold" fill="#b91c1c">Wichtig</text>
+    <g font-size="12.5" fill="#333">
+      <text x="660" y="477">• X-/X+ sind auf dem Board derselbe Pin (D9), ebenso Y-/Y+ (D10)</text>
+      <text x="660" y="495">   und Z-/Z+ (D11). Zweite Sensoren daher auf Z± und SpnEn.</text>
+      <text x="660" y="515">• Jede Endstop-Reihe: Signal + GND. Hall-Modul KY-003 schaltet</text>
+      <text x="660" y="533">   bei Magnet nach LOW (Firmware: INPUT_PULLUP, aktiv LOW).</text>
+      <text x="660" y="553">• Motor nie bei eingeschalteter Versorgung stecken oder ziehen.</text>
+      <text x="660" y="573">• Spulenpaare vorher messen: wenige Ohm zwischen 2 Adern = 1 Spule.</text>
+    </g>
+  </g>
+  <text x="30" y="620" font-size="12" fill="#666">Stand: embroidery_firmware.ino (PIN_*-Definitionen). Bei Abweichungen gilt die Firmware.</text>
+</svg>

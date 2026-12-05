@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Backend: Laufzeitdaten, gespeicherte Muster, Einstellungen, Logs
+embroidery_backend/stitchhost/data/
+embroidery_backend/server.log
+embroidery_backend/.server.pid
+*.log
+
+# Java-Build
+Stickprogramm2/build/
+Stickprogramm2/lib/*.jar
+Stickprogramm2/alt/
+
+# Stickmuster und Bilder mit ungeklärten Rechten
+*.dst
+*.pes
+*.jef
+*.exp
+*.vp3
+Stickprogramm2/samples/drache.png
+Stickprogramm2/samples/dose-linien.png
+
+# Werkzeuge
+.claude/
+.idea/
+.vscode/
