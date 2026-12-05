@@ -107,8 +107,3 @@ Damit keine fremden Rechte verletzt werden, fehlen im Repository:
   [`tools/MakeSamples.java`](Stickprogramm2/tools/MakeSamples.java) selbst.
 - Einige Tests greifen auf diese lokalen Dateien zu und werden übersprungen bzw. schlagen
   fehl, wenn sie fehlen.
-
-## Sicherheit
-
-Eigenbau ohne Gewähr. Netzseitige Teile der Nähmaschine nicht verändern, Motoren nur bei
-ausgeschalteter Versorgung stecken, Hände weg von Nadel und Rahmen, während die Maschine läuft.
